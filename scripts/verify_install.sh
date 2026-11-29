@@ -59,21 +59,33 @@ fi
 # shellcheck disable=SC1090
 source "$STATE_FILE"
 
+DETECTED_PLATFORM_MODEL=""
 if [[ -r /proc/device-tree/model ]]; then
   MODEL=$(tr -d '\0' </proc/device-tree/model)
-  if [[ "$MODEL" == *"Raspberry Pi Zero 2 W"* ]]; then
-    pass "hardware model: $MODEL"
+  if DETECTED_PLATFORM_MODEL=$(/usr/bin/python3 -B "$INSTALL_SCRIPTS/config_txt_inspector.py" \
+      --identify-model "$MODEL"); then
+    pass "hardware model: $MODEL ($DETECTED_PLATFORM_MODEL)"
   else
-    fail "unsupported model: $MODEL"
+    fail "could not identify a supported model: $MODEL"
   fi
 else
   fail "Raspberry Pi model information is unavailable"
+fi
+if [[ -n "${PLATFORM_MODEL:-}" && -n "$DETECTED_PLATFORM_MODEL" && \
+      "$PLATFORM_MODEL" != "$DETECTED_PLATFORM_MODEL" ]]; then
+  fail "installed platform ${PLATFORM_MODEL} does not match current hardware ${DETECTED_PLATFORM_MODEL}"
 fi
 
 if [[ $(dpkg --print-architecture 2>/dev/null || true) == arm64 ]]; then
   pass "Debian architecture: arm64"
 else
   fail "Debian architecture is not arm64"
+fi
+KERNEL_ARCH=$(uname -m)
+if [[ "$KERNEL_ARCH" == aarch64 || "$KERNEL_ARCH" == arm64 ]]; then
+  pass "kernel architecture: $KERNEL_ARCH"
+else
+  fail "kernel architecture is not ARM64: $KERNEL_ARCH"
 fi
 if [[ -r /etc/os-release ]]; then
   # shellcheck disable=SC1091
@@ -94,7 +106,9 @@ else
 fi
 [[ -f "$INSTALL_ROOT/share/source.sha256" ]] || fail "source checksum manifest is missing"
 if [[ -f "$INSTALL_ROOT/share/source.sha256" ]]; then
-  if (cd "$INSTALL_SRC" && sha256sum -c "$INSTALL_ROOT/share/source.sha256" >/dev/null); then
+  MANIFEST="$INSTALL_ROOT/share/source.sha256"
+  if cmp -s <(cut -c 67- "$MANIFEST") <(printf '%s\n' "${SOURCE_FILES[@]}") && \
+      (cd "$INSTALL_SRC" && sha256sum --strict -c "$MANIFEST" >/dev/null); then
     pass "all 16 installed source checksums match"
   else
     fail "installed source checksum mismatch"
@@ -147,18 +161,22 @@ else
   fail "Python source validator is unavailable"
 fi
 
-if [[ ! -x "$INSTALL_SCRIPTS/config_txt_inspector.py" ]]; then
+if [[ ! -r "$INSTALL_SCRIPTS/config_txt_inspector.py" ]]; then
   fail "boot configuration inspector is missing"
-else
+elif [[ -n "$DETECTED_PLATFORM_MODEL" && -x "$VENV/bin/python" ]]; then
   CONFIG_RESULT=0
   CONFIG_REPORT=$("$VENV/bin/python" -B "$INSTALL_SCRIPTS/config_txt_inspector.py" \
-    --model pi02 --config "$BOOT_CONFIG" 2>&1) || CONFIG_RESULT=$?
+    --model "$DETECTED_PLATFORM_MODEL" --config "$BOOT_CONFIG" 2>&1) || CONFIG_RESULT=$?
   if (( CONFIG_RESULT != 0 )); then
     fail "boot configuration inspection failed: $CONFIG_REPORT"
   elif grep -q $'^MISSING\t' <<<"$CONFIG_REPORT"; then
-    fail "one or more Zero 2 W boot settings are missing: $CONFIG_REPORT"
+    fail "one or more $MODEL boot settings are missing: $CONFIG_REPORT"
   else
-    pass "I2C, USB host, and rotary encoder settings apply to Zero 2 W"
+    if [[ "$DETECTED_PLATFORM_MODEL" == pi02 ]]; then
+      pass "I2C, Zero 2 W USB host, and rotary encoder settings apply"
+    else
+      pass "I2C and rotary encoder settings apply on $MODEL"
+    fi
   fi
 fi
 
@@ -208,18 +226,38 @@ if (( POST_REBOOT )); then
 fi
 
 if (( HARDWARE )); then
-  if [[ -e /dev/i2c-1 ]]; then
-    pass "I2C bus /dev/i2c-1 exists"
-  else
-    warn "I2C bus /dev/i2c-1 is not available"
+  if [[ ${EUID:-$(id -u)} -ne 0 || -z "${TARGET_USER:-}" ]]; then
+    fail "run hardware verification via sudo to check device permissions as the service user"
+    exit 1
   fi
-  if [[ -e /dev/i2c-1 && ${EUID:-$(id -u)} -eq 0 ]] && command -v i2cdetect >/dev/null; then
-    OLED_SCAN=$(i2cdetect -y 1 0x3c 0x3c 2>/dev/null || true)
-    if [[ "$OLED_SCAN" == *"3c"* || "$OLED_SCAN" == *"UU"* ]]; then
-      pass "OLED responds or is claimed at I2C address 0x3c"
+  as_service_user() (
+    cd "$RUNTIME_DIR" || exit 1
+    runuser -u "$TARGET_USER" -- env HOME="$TARGET_HOME" "$@"
+  )
+  GPIO_ARGS=()
+  [[ "$DETECTED_PLATFORM_MODEL" != pi5 ]] || GPIO_ARGS+=(--require-rp1)
+  if GPIO_CHECK=$(as_service_user "$VENV/bin/python" -B "$INSTALL_SCRIPTS/check_gpio.py" "${GPIO_ARGS[@]}" 2>&1); then
+    pass "$GPIO_CHECK (as $TARGET_USER)"
+  elif [[ "$DETECTED_PLATFORM_MODEL" == pi5 ]]; then
+    fail "$GPIO_CHECK (as $TARGET_USER)"
+  else
+    warn "$GPIO_CHECK (as $TARGET_USER)"
+  fi
+
+  if as_service_user test -r /dev/i2c-1 && as_service_user test -w /dev/i2c-1; then
+    pass "I2C bus /dev/i2c-1 is accessible to $TARGET_USER"
+    if command -v i2cdetect >/dev/null; then
+      OLED_SCAN=$(as_service_user i2cdetect -y 1 0x3c 0x3c 2>/dev/null || true)
+      if grep -Eq '^30:.*[[:space:]](3c|UU)([[:space:]]|$)' <<<"$OLED_SCAN"; then
+        pass "an I2C device responds or is claimed at OLED address 0x3c"
+      else
+        warn "OLED was not detected at I2C address 0x3c"
+      fi
     else
-      warn "OLED was not detected at I2C address 0x3c"
+      warn "i2cdetect is unavailable"
     fi
+  else
+    warn "I2C bus /dev/i2c-1 is missing or inaccessible to $TARGET_USER"
   fi
 
   if command -v lsusb >/dev/null; then
@@ -237,14 +275,87 @@ if (( HARDWARE )); then
     warn "lsusb is unavailable"
   fi
 
+  SERIAL_PORTS=$(as_service_user "$VENV/bin/python" -B - <<'PY' 2>/dev/null || true
+import os
+from serial.tools import list_ports
+
+for port in list_ports.comports():
+    if (port.vid, port.pid) in {(0x1A86, 0x7523), (0x2341, 0x0042)} and \
+            os.access(port.device, os.R_OK | os.W_OK):
+        print(port.device)
+PY
+  )
+  if [[ -n "$SERIAL_PORTS" ]]; then
+    pass "pySerial enumerates a published AstroEQ interface without opening it: $SERIAL_PORTS"
+  else
+    warn "no published AstroEQ serial interface is accessible to $TARGET_USER"
+  fi
+
+  if systemctl is-active --quiet gpsd.socket; then
+    pass "gpsd socket is active for the USB GPS client path"
+  else
+    warn "gpsd socket is not active"
+  fi
+  if [[ -x "$VENV/bin/python" ]] && command -v gpspipe >/dev/null && command -v timeout >/dev/null; then
+    GPS_REPORT=$(as_service_user timeout 5 gpspipe -w -B 2>/dev/null || true)
+    GPS_STATUS=$("$VENV/bin/python" -B -c '
+import json
+import sys
+
+devices = fix = False
+for line in sys.stdin:
+    try:
+        report = json.loads(line)
+    except ValueError:
+        continue
+    if report.get("class") == "DEVICES":
+        devices |= any(device.get("path") for device in report.get("devices", []))
+    elif report.get("class") == "TPV" and report.get("mode") in (2, 3):
+        fix |= all(report.get(field) is not None for field in ("time", "lat", "lon"))
+print(f"{int(devices)} {int(fix)}")
+' <<<"$GPS_REPORT")
+    if [[ "$GPS_STATUS" == "1 "* ]]; then
+      pass "gpsd reports at least one GPS device"
+      if [[ "$GPS_STATUS" == "1 1" ]]; then
+        pass "gpsd reports a valid 2D or 3D fix"
+      else
+        warn "gpsd sees a device but did not report a valid fix during the 5-second sample"
+      fi
+    else
+      warn "gpsd did not report a GPS device during the 5-second sample"
+    fi
+  else
+    warn "Python, gpspipe, or timeout is unavailable; GPS data path was not sampled"
+  fi
+
   if [[ -e /dev/video0 ]]; then
     pass "guide camera node /dev/video0 exists"
+    if command -v v4l2-ctl >/dev/null; then
+      if as_service_user v4l2-ctl -d /dev/video0 --all >/dev/null 2>&1; then
+        pass "V4L2 can query /dev/video0"
+      else
+        warn "V4L2 could not query /dev/video0"
+      fi
+      CAMERA_FORMATS=$(as_service_user env LC_ALL=C v4l2-ctl -d /dev/video0 --list-formats-ext 2>/dev/null || true)
+      if awk '
+        /^[[:space:]]*\[[0-9]+\]:/ { yuyv = /\047YUYV\047/; size = 0 }
+        /Size:/ { size = /Size: Discrete 800x600([[:space:]]|$)/ }
+        /Interval: Discrete/ && yuyv && size && /\(15(\.0+)? fps\)/ { found = 1 }
+        END { exit !found }
+      ' <<<"$CAMERA_FORMATS"; then
+        pass "guide camera advertises the stable program's YUYV 800x600 15 fps mode"
+      else
+        warn "YUYV 800x600 15 fps not found as a discrete mode; inspect v4l2-ctl output"
+      fi
+    else
+      warn "v4l2-ctl is unavailable"
+    fi
   else
     warn "guide camera node /dev/video0 is not present"
   fi
 
   if [[ -x "$VENV/bin/python" ]]; then
-    ENCODERS=$(PYTHONDONTWRITEBYTECODE=1 "$VENV/bin/python" -B - <<'PY' 2>/dev/null || true
+    ENCODERS=$(as_service_user "$VENV/bin/python" -B - <<'PY' 2>/dev/null || true
 from evdev import InputDevice, list_devices
 for path in list_devices():
     device = InputDevice(path)
@@ -254,7 +365,7 @@ for path in list_devices():
         device.close()
 PY
     )
-    if [[ "$ENCODERS" == *"rotary@5"* ]]; then
+    if grep -Fxq 'rotary@5' <<<"$ENCODERS"; then
       pass "rotary@5 input device is present"
     else
       warn "rotary@5 input device is not present or not readable"

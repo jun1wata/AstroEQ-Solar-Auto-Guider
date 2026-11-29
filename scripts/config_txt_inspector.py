@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inspect Raspberry Pi config.txt settings for a Pi Zero 2 W.
+"""Inspect model-specific Raspberry Pi config.txt settings.
 
 This parser is deliberately limited to the three settings managed by the
 installer. Known model filters are evaluated, includes are expanded in place,
@@ -12,21 +12,42 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass, field
 from pathlib import Path
+import re
 import sys
 
 
-REQUIRED_SETTINGS = (
+COMMON_REQUIRED_SETTINGS = (
     "dtparam=i2c_arm=on",
-    "dtoverlay=dwc2,dr_mode=host",
     "dtoverlay=rotary-encoder,pin_a=5,pin_b=6,relative_axis=1,steps-per-period=2",
 )
 
-APPLICABLE_MODEL_FILTERS = {"pi0", "pi0w", "pi02"}
-NON_APPLICABLE_MODEL_FILTERS = {
+ZERO_2_W_USB_HOST_SETTING = "dtoverlay=dwc2,dr_mode=host"
+ALL_MANAGED_SETTINGS = (
+    COMMON_REQUIRED_SETTINGS[0],
+    ZERO_2_W_USB_HOST_SETTING,
+    COMMON_REQUIRED_SETTINGS[1],
+)
+MODEL_REQUIRED_SETTINGS = {
+    "pi02": ALL_MANAGED_SETTINGS,
+    # Both boards have dedicated USB host ports.
+    "pi4": COMMON_REQUIRED_SETTINGS,
+    "pi5": COMMON_REQUIRED_SETTINGS,
+}
+MODEL_FILTERS = {
+    "pi02": {"pi0", "pi0w", "pi02"},
+    "pi4": {"pi4"},
+    "pi5": {"pi5"},
+}
+MODEL_NAMES = {
+    "pi02": r"Raspberry Pi Zero 2 W",
+    "pi4": r"Raspberry Pi 4 Model B",
+    "pi5": r"Raspberry Pi 5(?: Model B)?",
+}
+KNOWN_MODEL_FILTERS = {
     "pi1", "pi2", "pi3", "pi3+", "pi4", "pi5", "pi400", "pi500",
     "cm0", "cm1", "cm3", "cm3+", "cm4", "cm4s", "cm5",
+    "pi0", "pi0w", "pi02",
 }
-KNOWN_MODEL_FILTERS = APPLICABLE_MODEL_FILTERS | NON_APPLICABLE_MODEL_FILTERS
 MAX_INCLUDE_DEPTH = 10
 
 
@@ -34,8 +55,16 @@ class InspectionError(RuntimeError):
     """A configuration cannot be classified safely."""
 
 
+def identify_model(name: str) -> str:
+    for model, pattern in MODEL_NAMES.items():
+        if re.fullmatch(pattern + r"(?: Rev [0-9]+(?:\.[0-9]+)*)?", name.strip()):
+            return model
+    raise InspectionError(f"unsupported Raspberry Pi model: {name}")
+
+
 @dataclass
 class FilterState:
+    applicable_model_filters: set[str]
     model_filter: str = "all"
     model_applies: bool = True
     unknown_filters: list[str] = field(default_factory=list)
@@ -67,7 +96,7 @@ class FilterState:
         elif lowered in KNOWN_MODEL_FILTERS:
             # Model filters replace one another but retain filters of other types.
             self.model_filter = lowered
-            self.model_applies = lowered in APPLICABLE_MODEL_FILTERS
+            self.model_applies = lowered in self.applicable_model_filters
         elif lowered not in self.unknown_filters:
             # EDID, GPIO, serial, board-type, expression, tryboot, and future
             # filter forms cannot be proven true for this installer invocation.
@@ -88,11 +117,15 @@ class Finding:
 
 @dataclass
 class InspectionResult:
+    required_settings: tuple[str, ...]
     present: dict[str, list[Finding]] = field(
-        default_factory=lambda: {setting: [] for setting in REQUIRED_SETTINGS}
+        init=False
     )
     ignored: list[Finding] = field(default_factory=list)
     included_files: list[Path] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        self.present = {setting: [] for setting in self.required_settings}
 
     @property
     def missing(self) -> list[str]:
@@ -105,22 +138,26 @@ def normalise_setting(text: str) -> str:
 
 def managed_setting(line: str) -> str | None:
     if line.startswith("dtparam=i2c_arm="):
-        return REQUIRED_SETTINGS[0]
+        return COMMON_REQUIRED_SETTINGS[0]
     if line == "dtoverlay=dwc2" or line.startswith(("dtoverlay=dwc2,", "dtoverlay=dwc2=")):
-        return REQUIRED_SETTINGS[1]
+        return ZERO_2_W_USB_HOST_SETTING
     if line == "dtoverlay=rotary-encoder" or line.startswith(
         ("dtoverlay=rotary-encoder,", "dtoverlay=rotary-encoder=")
     ):
-        return REQUIRED_SETTINGS[2]
+        return COMMON_REQUIRED_SETTINGS[1]
     return None
 
 
 class ConfigInspector:
-    def __init__(self, main_config: Path) -> None:
+    def __init__(self, main_config: Path, model: str = "pi02") -> None:
+        if model not in MODEL_REQUIRED_SETTINGS:
+            raise ValueError(f"unsupported model key: {model}")
         self.main_config = main_config.resolve(strict=True)
         self.boot_root = self.main_config.parent
-        self.state = FilterState()
-        self.result = InspectionResult()
+        self.model = model
+        self.required_settings = MODEL_REQUIRED_SETTINGS[model]
+        self.state = FilterState(MODEL_FILTERS[model])
+        self.result = InspectionResult(self.required_settings)
         self._include_stack: list[Path] = []
 
     def inspect(self) -> InspectionResult:
@@ -194,27 +231,43 @@ class ConfigInspector:
                         continue
 
                 setting_line = normalise_setting(text)
-                target = managed_setting(setting_line)
-                if target is None:
-                    continue
-                finding = Finding(target, path, line_number, self.state.label)
-                applicability = self.state.applicability
-                if applicability == "skip":
-                    self.result.ignored.append(finding)
-                    continue
-                if applicability == "unknown":
-                    raise InspectionError(
-                        f"cannot determine whether {setting_line} applies at "
-                        f"{finding.location}"
-                    )
-                if setting_line != target:
-                    raise InspectionError(
-                        f"conflicting applicable setting {setting_line} at {finding.location}; "
-                        f"required value is {target}"
-                    )
-                self.result.present[target].append(finding)
+                for setting in split_settings(setting_line):
+                    self._record_setting(setting, path, line_number)
         finally:
             self._include_stack.pop()
+
+    def _record_setting(self, setting_line: str, path: Path, line_number: int) -> None:
+        target = managed_setting(setting_line)
+        # dwc2 is managed only on Zero 2 W.
+        if target not in self.result.present:
+            return
+        finding = Finding(target, path, line_number, self.state.label)
+        applicability = self.state.applicability
+        if applicability == "skip":
+            self.result.ignored.append(finding)
+            return
+        if applicability == "unknown":
+            raise InspectionError(
+                f"cannot determine whether {setting_line} applies at {finding.location}"
+            )
+        if sorted(setting_line.split(",")) != sorted(target.split(",")):
+            raise InspectionError(
+                f"conflicting applicable setting {setting_line} at {finding.location}; "
+                f"required value is {target}"
+            )
+        self.result.present[target].append(finding)
+
+
+def split_settings(line: str) -> list[str]:
+    if not line.startswith("dtparam="):
+        return [line]
+    # Firmware accepts a list of dtparams and a bare parameter means "on".
+    settings = []
+    for param in line.removeprefix("dtparam=").split(","):
+        name, equals, value = param.partition("=")
+        if name in {"i2c", "i2c_arm"}:
+            settings.append("dtparam=i2c_arm=" + (value if equals else "on"))
+    return settings
 
 
 def emit_tsv(result: InspectionResult) -> None:
@@ -222,7 +275,7 @@ def emit_tsv(result: InspectionResult) -> None:
         print(f"INCLUDE\t{path}")
     for finding in result.ignored:
         print(f"IGNORED\t{finding.setting}\t{finding.location}")
-    for setting in REQUIRED_SETTINGS:
+    for setting in result.required_settings:
         findings = result.present[setting]
         if findings:
             print(f"PRESENT\t{setting}\t{findings[0].location}")
@@ -232,12 +285,14 @@ def emit_tsv(result: InspectionResult) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--config", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--config", type=Path)
+    mode.add_argument("--identify-model", metavar="DEVICE_TREE_MODEL")
     parser.add_argument(
         "--model",
-        choices=("pi02",),
+        choices=tuple(MODEL_REQUIRED_SETTINGS),
         default="pi02",
-        help="target model; pi02 is Raspberry Pi Zero 2 W",
+        help="hardware model key for config.txt inspection",
     )
     return parser
 
@@ -245,7 +300,10 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> int:
     args = build_parser().parse_args()
     try:
-        result = ConfigInspector(args.config).inspect()
+        if args.identify_model is not None:
+            print(identify_model(args.identify_model))
+            return 0
+        result = ConfigInspector(args.config, model=args.model).inspect()
     except (InspectionError, OSError, UnicodeError) as exc:
         print(f"ERROR\t{exc}", file=sys.stderr)
         return 2

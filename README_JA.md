@@ -4,7 +4,7 @@
 
 **AstroEQ用スタンドアロン太陽オートガイダー**
 
-AstroEQ Solar Auto Guiderは、Raspberry Pi Zero 2Wで動作するPC不要の太陽GoTo・オートガイドコントローラーです。AstroEQ赤道儀コントローラーへ直接USB接続します。GPSから位置とUTCを取得、USBカメラで太陽中心を検出し、ガイドパルスでRA・DECを制御します。
+AstroEQ Solar Auto Guiderは、Raspberry Pi Zero 2 W、Raspberry Pi 4 Model B、Raspberry Pi 5向けのPC不要の太陽GoTo・オートガイドコントローラーです。AstroEQ赤道儀コントローラーへ直接USB接続します。GPSから位置とUTCを取得、USBカメラで太陽中心を検出し、ガイドパルスでRA・DECを制御します。
 
 システムの一例を以下の画像で示します。
 
@@ -16,9 +16,9 @@ AstroEQ Solar Auto Guiderは、Raspberry Pi Zero 2Wで動作するPC不要の太
 
 ## 簡単インストール
 
-本プロジェクトの標準インストール対象は、Raspberry Pi Desktop搭載の **Raspberry Pi OS (64-bit)** です。インストーラの対応条件はDebian 13（Trixie）およびARM64です。
+インストーラーは **Raspberry Pi Zero 2 W**、**Raspberry Pi 4 Model B**、**Raspberry Pi 5** に対応します。OS要件はDebian 13（Trixie）およびARM64です。以下の標準手順では、Raspberry Pi Desktop搭載の **Raspberry Pi OS (64-bit)** を使用します。
 
-1. Raspberry Pi Imager v2.0.12で、デバイスに **Raspberry Pi Zero 2 W** を選択します。
+1. Raspberry Pi Imagerで、使用する基板に合わせて **Raspberry Pi Zero 2 W**、**Raspberry Pi 4**、**Raspberry Pi 5** のいずれかを選択します。
 2. OS一覧の一番上にある **Raspberry Pi OS (64-bit)** を選択します。説明欄には **A port of Debian Trixie with the Raspberry Pi Desktop** と表示されます。
 3. Imagerでネットワークを設定してSSHを有効にし、OSをmicroSDカードに書き込んでRaspberry Piを起動します。
 
@@ -99,17 +99,25 @@ sudo bash /opt/astroeq-solar-auto-guider/scripts/uninstall.sh --stop-active
 | 補助部品 | 用途・確認事項 |
 |---|---|
 | microSDカード | Piの起動メディア。容量・型番は要実機確認。 |
-| Pi用電源・micro-USB電源ケーブル | 基板の電源入力に使用。実機の給電経路、電源の出力電圧・電流定格は要実機確認。 |
+| Pi用電源・電源ケーブル | 機種に合った端子と電流定格を下表で確認します。 |
 | USBハブ・micro-USB OTGアダプターまたはホスト用ケーブル | 3台のUSB機器を接続する構成例。ハブの型番・給電方式、実際の接続部品は要実機確認。 |
 | LED用電流制限抵抗 | LEDをGPIOから直接駆動する場合は各LEDに1本。実機の抵抗値は要実機確認。 |
 | 10 nFコンデンサー | エンコーダのA・B各入力からGNDへ1個ずつ、計2個。安定版ソースに記載されている配線です。 |
 | ケース・固定部品・配線材 | Pi、OLED、LED、操作部品を固定・配線。部品型番は要実機確認。 |
 
-Raspberry Pi Zero 2Wには、給電用のmicro-USB端子 `PWR IN` とUSBホスト用に使えるmicro-USBデータ端子があります。ホスト接続の構成例では、データ端子からOTGアダプターまたはホスト用ケーブルでハブの上流側につなぎ、下流側にAstroEQのUSBシリアル、USB GPS、USBガイドカメラを接続します。基板仕様は[Raspberry Pi公式資料](https://www.raspberrypi.com/documentation/computers/zero.html)を参照してください。PiとUSB機器の給電は、使用する機器の仕様と消費電流を確認して決めてください。赤道儀の駆動電源はAstroEQと赤道儀の仕様に従って接続します。
+Zero 2 Wは、micro-USBデータ端子からOTGアダプターまたはホスト用ケーブルでUSBハブにつなぎます。基板への給電には別の `PWR IN` 端子を使用します。Pi 4 Model BとPi 5は、周辺機器をUSB-Aホスト端子に接続します。AstroEQのUSBシリアル、USB GPS、USBガイドカメラは直接または適切に給電したハブ経由で接続します。赤道儀の駆動電源はAstroEQと赤道儀の仕様に従って接続します。
 
-## 4. Raspberry Pi ZeroのGPIO接続
+| 機種 | 推奨電源 |
+|---|---|
+| Zero 2 W | 5.1 V / 2 A、micro-USB |
+| Pi 4 Model B | 5.1 V / 3 A、USB-C |
+| Pi 5 | 公式27 W USB-C電源（5.1 V / 5 Aモード） |
 
-本プロジェクトのGPIO番号は**BCM番号**です。物理ピン番号とは区別してください。
+Pi 5でカメラを連続使用する場合は、Active Coolerまたは通気性のあるファン付きケースを使用してください。[Raspberry Pi公式の電源ガイド](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#power-supply)、[Pi 5の冷却オプション](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#raspberry-pi-5-fans)。
+
+## 4. Raspberry PiのGPIO接続
+
+以下の40ピンヘッダー配線は3機種共通です。GPIO番号は**BCM番号**です。物理ピン番号はヘッダー上の位置を示します。
 
 | 部品 | BCM GPIO | 物理ピン番号 | 接続・役割 |
 |---|---:|---:|---|
@@ -224,7 +232,7 @@ Tracking LEDの点灯は**赤道儀が追尾状態になったこと**を示し�
 
 HOME位置はAstroEQの**モーターカウンターから記録した基準位置**であり、ホームセンサーで確認した絶対位置ではありません。脱調、電源断、手動移動などによって実際の姿勢とカウンターの対応が失われた場合は、自動HOMEを使用しないでください。復帰が完了したら、赤道儀が実際に停止していることを確認します。ホームに戻るとReadyランプが点灯し、GOTOできる状態になります。
 
-## 6. Raspberry Pi Zeroのセットアップ
+## 6. Raspberry Piのセットアップ
 
 ### 6.1 実機確認済みソフトウェア環境
 
@@ -245,17 +253,40 @@ HOME位置はAstroEQの**モーターカウンターから記録した基準位�
 | gpsd / Python GPS interface | 3.25 |
 | v4l-utils | 1.30.1 |
 
-実機はapt中心のシステムワイド環境で、Python仮想環境を使用していません。Debianリポジトリの更新後は、提供されるパッケージのバージョンが変わる場合があります。
+上表は、aptでシステム全体に導入した従来のZero 2 W実機の環境です。ワンコマンドインストーラーはPython仮想環境を作成します。Debianリポジトリの更新により、提供されるパッケージのバージョンは変わる場合があります。
+
+| 対応機種 | 最終版の実機試験結果 |
+|---|---|
+| Raspberry Pi Zero 2 W | 合格 |
+| Raspberry Pi 4 Model B | Rev 1.5で合格 |
+| Raspberry Pi 5 | Model B Rev 1.0で合格 |
+
+3機種すべてで、最終版の初回インストール、再インストール、再起動後の実機動作を確認しました。各機種で再インストール前後の `/boot/firmware/config.txt` のSHA-256が一致し、設定の重複がないことも確認しました。
+
+### Pi 5のGPIOトラブルシューティング
+
+Pi 5ではRaspberry Pi OS Trixie版の`python3-gpiozero`と`python3-lgpio`を使用します。Raspberry Pi配布のGPIO Zero `2.0.1-0+rpt1+trixie`にはGPIOチップ番号への対応パッチが入っています。`apt-cache policy python3-gpiozero python3-lgpio`で導入済みのバージョンと配布元を確認できます。[Raspberry Piのソフトウェア配布元](https://www.raspberrypi.com/documentation/computers/software-sources.html)。
+
+Pi 5の40ピンヘッダーのGPIOは、RP1 I/Oコントローラーが扱います。GPIO Zeroは`lgpio`バックエンドで実行時にチップを選択し、インストーラーは選択先のラベルが`pinctrl-rp1`であることを確認します。デバイス番号はカーネルによって`gpiochip0`や`gpiochip4`になります。`gpiod`パッケージの`gpiodetect`でデバイス名とラベルを確認できます。`ls -l /dev/gpiochip*`と`id USERNAME`でサービス実行ユーザーの権限を確認してください。インストーラーは既存の`gpio`グループに実行ユーザーを追加し、ハードウェア検証はそのユーザーでチップを開きます。誤ったチップが選ばれる場合はカーネルとGPIOパッケージの組み合わせを確認してください。単独起動時の開発用LED試験（`--test-tracking-led`）はチップ0を固定指定するため、RP1が別の番号ならこのオプションを省略してください。
+
+再起動後のハードウェア検証では、GPIOバックエンドとチップ、I2C/OLED、エンコーダー入力デバイス、AstroEQのUSB列挙、gpsdの測位、V4L2を確認します。`/dev/video0`が安定版の`YUYV` 800×600・15 fpsを個別モードとして通知するかも表示します。実際のフレーム取得とエンコーダー操作は別途確認してください。
 
 ### 6.2 I2C・USBホスト・ロータリーエンコーダ
 
-`/boot/firmware/config.txt`へ次の設定を追加します。
+対応する3機種すべてで、`/boot/firmware/config.txt`に次の設定が必要です。
 
 ```ini
 dtparam=i2c_arm=on
-dtoverlay=dwc2,dr_mode=host
 dtoverlay=rotary-encoder,pin_a=5,pin_b=6,relative_axis=1,steps-per-period=2
 ```
+
+Raspberry Pi Zero 2 Wだけは、micro-USBデータ端子をホストモードにする次の設定も必要です。
+
+```ini
+dtoverlay=dwc2,dr_mode=host
+```
+
+Pi 4 Model BとPi 5は専用USB-Aホスト端子を使用します。インストーラーはZero 2 Wで不足している場合に、`[pi02]`の下へ`dwc2`ホスト設定を追加します。
 
 ブート設定の変更後は再起動します。ロータリーエンコーダoverlayは、プログラムが`evdev`を介して読むLinux入力デバイスを作成します。
 
@@ -379,7 +410,7 @@ v4l2-ctl -d /dev/video0 --list-formats-ext
 
 ### 7.1 ワンコマンドインストーラ
 
-インストーラの対応対象は、Debian 13（Trixie）をARM64で動かすRaspberry Pi Zero 2 Wです。標準のRaspberry Pi OS (64-bit) の導入は、冒頭の「簡単インストール」を参照してください。先にネットワークとSSHを設定し、リポジトリをcloneしてインストーラを1回実行します。
+対応する3機種では、同じリポジトリをcloneし、同じインストーラーを実行します。OS要件はDebian 13（Trixie）、`dpkg`アーキテクチャ`arm64`、64-bit ARMカーネル（`aarch64`）です。
 
 ```bash
 git clone https://github.com/jun1wata/AstroEQ-Solar-Auto-Guider.git
@@ -387,7 +418,7 @@ cd AstroEQ-Solar-Auto-Guider
 sudo bash install.sh
 ```
 
-インストーラは、変更前にハードウェア、OS、aptリポジトリ、空き容量、既存サービス、boot設定を確認します。第6.3節のDebianパッケージを導入し、実機確認済みの`luma.core 2.4.2`と`luma.oled 3.16.0`だけを隔離したPython環境で使用します。`--break-system-packages`は使用せず、サービスの起動、AstroEQシリアルポートのopen、モーターコマンドの送信も行いません。`/boot/firmware/config.txt`をバックアップしてから、不足していて競合しない設定だけを追加し、安定版ソース16本を`/opt/astroeq-solar-auto-guider/src`へ配置して、次回起動用にサービスを有効化します。
+インストーラは、変更前にハードウェア、OS、aptリポジトリ、空き容量、既存サービス、機種別boot設定を確認します。第6.3節のDebianパッケージを導入し、実機確認済みの`luma.core 2.4.2`と`luma.oled 3.16.0`だけを隔離したPython環境で使用します。`--break-system-packages`は使用せず、サービスの起動、AstroEQシリアルポートのopen、モーターコマンドの送信も行いません。`/boot/firmware/config.txt`をバックアップしてから、不足していて競合しない設定だけを追加し、安定版ソース16本を`/opt/astroeq-solar-auto-guider/src`へ配置して、次回起動用にサービスを有効化します。
 
 最後の確認で、準備ができてから再起動してください。非対話実行では、明示的に指定した場合だけ再起動します。
 

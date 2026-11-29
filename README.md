@@ -4,7 +4,7 @@
 
 **Standalone Solar GoTo and Autoguiding Controller for AstroEQ**
 
-AstroEQ Solar Auto Guider is a standalone solar GoTo and autoguiding controller running on a Raspberry Pi Zero 2W without a PC. It connects directly to the AstroEQ equatorial mount controller via USB. It obtains the observing location and UTC from GPS, detects the Sun's center using a USB camera, and controls RA and DEC with guiding pulses.
+AstroEQ Solar Auto Guider is a standalone solar GoTo and autoguiding controller for Raspberry Pi Zero 2 W, Raspberry Pi 4 Model B, and Raspberry Pi 5. It connects directly to the AstroEQ equatorial mount controller via USB. It obtains the observing location and UTC from GPS, detects the Sun's center using a USB camera, and controls RA and DEC with guiding pulses.
 
 The following image shows an example system configuration.
 
@@ -16,9 +16,9 @@ This is an independent, unofficial project. AstroEQ and PHD2/OpenPHDGuiding are 
 
 ## Quick installation
 
-The standard OS for this project is **Raspberry Pi OS (64-bit)** with the Raspberry Pi Desktop. The installer requires Debian 13 (Trixie) on ARM64.
+The installer supports **Raspberry Pi Zero 2 W**, **Raspberry Pi 4 Model B**, and **Raspberry Pi 5**. It requires Debian 13 (Trixie) on ARM64. The standard setup below uses **Raspberry Pi OS (64-bit)** with the Raspberry Pi Desktop.
 
-1. In Raspberry Pi Imager v2.0.12, select **Raspberry Pi Zero 2 W** as the device.
+1. In Raspberry Pi Imager, select **Raspberry Pi Zero 2 W**, **Raspberry Pi 4**, or **Raspberry Pi 5** to match the board.
 2. In the OS list, choose the top entry, **Raspberry Pi OS (64-bit)**, whose description is **A port of Debian Trixie with the Raspberry Pi Desktop**.
 3. Configure networking and enable SSH in Imager, then write the OS to the microSD card and boot the Raspberry Pi.
 
@@ -99,17 +99,25 @@ These IDs describe the device-detection paths used for the actual hardware; comp
 | Auxiliary part | Purpose and checks |
 |---|---|
 | microSD card | Boot media for the Pi. Verify capacity and model on the actual unit. |
-| Pi power supply and micro-USB power cable | Supplies power to the board. Verify the actual power path and the supply's voltage and current ratings. |
+| Pi power supply and power cable | Choose the connector and current rating for the board as listed below. |
 | USB hub and micro-USB OTG adapter or host cable | Example means of connecting three USB devices. Verify the hub model, its power arrangement, and the actual connection hardware. |
 | LED current-limiting resistors | One resistor per LED when driving LEDs directly from GPIO. Verify the resistor values on the actual unit. |
 | 10 nF capacitors | One from encoder input A to GND and one from B to GND, two total. This wiring is documented in the stable source. |
 | Enclosure, mounting hardware, and wiring | Secures and interconnects the Pi, OLED, LEDs, and controls. Verify actual component models. |
 
-The Raspberry Pi Zero 2W has a micro-USB power input labeled `PWR IN` and a micro-USB data port that can serve as a USB host. In the example arrangement, connect the data port to the upstream port of a USB hub through an OTG adapter or host cable. Connect the AstroEQ USB serial interface, USB GPS receiver, and USB guide camera to the hub's downstream ports. Refer to the [official Raspberry Pi documentation](https://www.raspberrypi.com/documentation/computers/zero.html) for board specifications. Determine how to power the Pi and USB devices from their specifications and current requirements. Connect the mount drive power supply according to the AstroEQ and mount specifications.
+On Zero 2 W, connect the USB hub to the micro-USB data port through an OTG adapter or host cable. Use the separate `PWR IN` port to power the board. Pi 4 Model B and Pi 5 use their USB-A host ports for the peripherals. Connect the AstroEQ USB serial interface, USB GPS receiver, and USB guide camera directly or through a suitably powered hub. Connect the mount drive power supply according to the AstroEQ and mount specifications.
 
-## 4. Raspberry Pi Zero GPIO Connections
+| Board | Recommended power supply |
+|---|---|
+| Zero 2 W | 5.1 V / 2 A, micro-USB |
+| Pi 4 Model B | 5.1 V / 3 A, USB-C |
+| Pi 5 | Official 27 W USB-C Power Supply (5.1 V / 5 A mode) |
 
-The GPIO numbers used in this project are **BCM numbers**. Do not confuse them with physical header pin numbers.
+For sustained camera capture on Pi 5, use an Active Cooler or a ventilated case with a fan. See Raspberry Pi's [power guidance](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#power-supply) and [fan options](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#raspberry-pi-5-fans).
+
+## 4. Raspberry Pi GPIO Connections
+
+The three boards use the same 40-pin wiring below. GPIO identifiers are **BCM numbers**. The physical pin column refers to the position on the header.
 
 | Part | BCM GPIO | Physical pin | Connection or function |
 |---|---:|---:|---|
@@ -224,7 +232,7 @@ To end tracking, first confirm that the return path is safe, then press the **HO
 
 The HOME position is **a reference saved from AstroEQ motor counters**, not an absolute position confirmed by a home sensor. Do not use automatic HOME if lost steps, a power interruption, or manual movement have broken the correspondence between counters and actual mount orientation. After the return, confirm that the mount is stationary. Once it is back at HOME, the Ready LED lights and the controller is again ready for GoTo.
 
-## 6. Raspberry Pi Zero Setup
+## 6. Raspberry Pi Setup
 
 ### 6.1 Tested Software Environment
 
@@ -245,17 +253,40 @@ The HOME position is **a reference saved from AstroEQ motor counters**, not an a
 | gpsd / Python GPS interface | 3.25 |
 | v4l-utils | 1.30.1 |
 
-The tested unit uses an apt-based system-wide installation without a Python virtual environment. Package versions may change as the Debian repositories are updated.
+The table above describes the original Zero 2 W unit, which uses a system-wide apt installation. The one-command installer sets up a Python virtual environment. Package versions may change as the Debian repositories are updated.
+
+| Supported board | Final installer and hardware test |
+|---|---|
+| Raspberry Pi Zero 2 W | Passed |
+| Raspberry Pi 4 Model B | Passed on Rev 1.5 |
+| Raspberry Pi 5 | Passed on Model B Rev 1.0 |
+
+All three boards passed initial installation, reinstallation, and hardware operation after reboot. On each board, the SHA-256 of `/boot/firmware/config.txt` matched before and after reinstallation, and no duplicate settings were added.
+
+### Pi 5 GPIO troubleshooting
+
+Use the Raspberry Pi OS Trixie builds of `python3-gpiozero` and `python3-lgpio`. The Raspberry Pi GPIO Zero package `2.0.1-0+rpt1+trixie` includes the gpiochip-number patch. Check the installed versions and their origin with `apt-cache policy python3-gpiozero python3-lgpio`. [Raspberry Pi software sources](https://www.raspberrypi.com/documentation/computers/software-sources.html).
+
+Pi 5 routes the 40-pin header GPIO through its RP1 I/O controller. GPIO Zero uses `lgpio` to select the chip at runtime, and the installer checks its `pinctrl-rp1` label. The device can be `gpiochip0` or `gpiochip4` depending on the kernel. Use `gpiodetect` (from the `gpiod` package) to see the device name and label. Check `ls -l /dev/gpiochip*` and `id USERNAME` for the service account. The installer adds the account to the existing `gpio` group and the hardware verifier opens the selected chip as that account. If the library selects the wrong chip, check the kernel and GPIO packages. The standalone `--test-tracking-led` options use chip 0 and should be omitted if that chip is not RP1.
+
+Run the post-reboot hardware verifier on each assembly. It checks the GPIO backend and chip, I2C/OLED, encoder input device, AstroEQ USB enumeration, gpsd fix, and V4L2. It reports whether `/dev/video0` advertises the stable program's discrete `YUYV` 800×600 at 15 fps mode. Confirm actual frame capture and encoder operation separately.
 
 ### 6.2 I2C, USB Host, and Rotary Encoder
 
-Add the following settings to `/boot/firmware/config.txt`.
+All three supported boards require the following settings in `/boot/firmware/config.txt`.
 
 ```ini
 dtparam=i2c_arm=on
-dtoverlay=dwc2,dr_mode=host
 dtoverlay=rotary-encoder,pin_a=5,pin_b=6,relative_axis=1,steps-per-period=2
 ```
+
+Only the Raspberry Pi Zero 2 W additionally requires its micro-USB data port to be placed in host mode:
+
+```ini
+dtoverlay=dwc2,dr_mode=host
+```
+
+Pi 4 Model B and Pi 5 use dedicated USB-A host ports. The installer places a missing `dwc2` line under `[pi02]` on Zero 2 W.
 
 Reboot after changing the boot configuration. The rotary-encoder overlay creates a Linux input device that the program reads through `evdev`.
 
@@ -379,7 +410,7 @@ The default device for integrated startup is `/dev/video0`. Verify that this nod
 
 ### 7.1 One-Command Installer
 
-The installer requires a Raspberry Pi Zero 2 W running Debian 13 (Trixie) on ARM64. For the standard Raspberry Pi OS (64-bit) setup, follow Quick installation above. Configure networking and SSH first, then clone the repository and run the installer once.
+On any of the three supported boards, clone the repository and run the same installer. It requires Debian 13 (Trixie), `dpkg` architecture `arm64`, and a 64-bit ARM kernel (`aarch64`).
 
 ```bash
 git clone https://github.com/jun1wata/AstroEQ-Solar-Auto-Guider.git
@@ -387,7 +418,7 @@ cd AstroEQ-Solar-Auto-Guider
 sudo bash install.sh
 ```
 
-The installer checks the hardware, OS, apt repositories, disk space, existing services, and boot configuration before making changes. It installs the Debian packages listed in Section 6.3 and uses an isolated Python environment for the tested `luma.core 2.4.2` and `luma.oled 3.16.0` versions. It does not use `--break-system-packages`, start the service, open the AstroEQ serial port, or send motor commands. It backs up `/boot/firmware/config.txt`, adds only missing non-conflicting settings, installs the 16 stable source files under `/opt/astroeq-solar-auto-guider/src`, and enables the service for the next boot.
+The installer checks the hardware, OS, apt repositories, disk space, existing services, and model-specific boot configuration before making changes. It installs the Debian packages listed in Section 6.3 and uses an isolated Python environment for the tested `luma.core 2.4.2` and `luma.oled 3.16.0` versions. It does not use `--break-system-packages`, start the service, open the AstroEQ serial port, or send motor commands. It backs up `/boot/firmware/config.txt`, adds only missing non-conflicting settings, installs the 16 stable source files under `/opt/astroeq-solar-auto-guider/src`, and enables the service for the next boot.
 
 At the final prompt, reboot when you are ready. In a non-interactive installation, reboot occurs only when explicitly requested.
 

@@ -52,12 +52,6 @@ APT_PACKAGES=(
   python3-venv gpsd gpsd-clients v4l-utils i2c-tools usbutils
 )
 
-REQUIRED_CONFIG_LINES=(
-  "dtparam=i2c_arm=on"
-  "dtoverlay=dwc2,dr_mode=host"
-  "dtoverlay=rotary-encoder,pin_a=5,pin_b=6,relative_axis=1,steps-per-period=2"
-)
-
 TARGET_USER_OVERRIDE=""
 AUTO_REBOOT=0
 ASSUME_YES=0
@@ -126,6 +120,7 @@ done
 [[ -f "$SCRIPT_DIR/scripts/verify_install.sh" ]] || die "missing scripts/verify_install.sh"
 [[ -f "$SCRIPT_DIR/scripts/uninstall.sh" ]] || die "missing scripts/uninstall.sh"
 [[ -f "$SCRIPT_DIR/scripts/config_txt_inspector.py" ]] || die "missing scripts/config_txt_inspector.py"
+[[ -f "$SCRIPT_DIR/scripts/check_gpio.py" ]] || die "missing scripts/check_gpio.py"
 [[ -f "$SCRIPT_DIR/scripts/python_source_validator.py" ]] || die "missing scripts/python_source_validator.py"
 [[ -f "$SCRIPT_DIR/scripts/wheel_validator.py" ]] || die "missing scripts/wheel_validator.py"
 
@@ -168,7 +163,8 @@ TARGET_HOME=$(getent passwd "$TARGET_USER" | awk -F: '{print $6}')
 CURRENT_STEP="checking Raspberry Pi model and operating system"
 [[ -r /proc/device-tree/model ]] || die "Raspberry Pi model information is unavailable"
 MODEL=$(tr -d '\0' </proc/device-tree/model)
-[[ "$MODEL" == *"Raspberry Pi Zero 2 W"* ]] || die "unsupported hardware: $MODEL"
+PLATFORM_MODEL=$(python3 -B "$SCRIPT_DIR/scripts/config_txt_inspector.py" --identify-model "$MODEL") || \
+  die "unsupported hardware: $MODEL"
 [[ $(dpkg --print-architecture) == arm64 ]] || die "Debian architecture must be arm64"
 [[ $(uname -m) == aarch64 || $(uname -m) == arm64 ]] || die "kernel architecture must be ARM64"
 # shellcheck disable=SC1091
@@ -256,15 +252,15 @@ fi
 
 CONFIG_REPORT="$TEMP_DIR/config-report.tsv"
 if ! python3 "$SCRIPT_DIR/scripts/config_txt_inspector.py" \
-    --model pi02 --config "$BOOT_CONFIG" >"$CONFIG_REPORT"; then
+    --model "$PLATFORM_MODEL" --config "$BOOT_CONFIG" >"$CONFIG_REPORT"; then
   die "boot configuration or an included file cannot be evaluated safely"
 fi
 MISSING_CONFIG_LINES=()
 while IFS=$'\t' read -r result setting details; do
   case "$result" in
     MISSING) MISSING_CONFIG_LINES+=("$setting") ;;
-    PRESENT) log "boot setting already applies to Zero 2 W: $setting ($details)" ;;
-    IGNORED) log "boot setting does not apply to Zero 2 W and is unchanged: $setting ($details)" ;;
+    PRESENT) log "boot setting already applies to $MODEL: $setting ($details)" ;;
+    IGNORED) log "boot setting does not apply to $MODEL and is unchanged: $setting ($details)" ;;
     INCLUDE) log "inspected included boot configuration: $setting" ;;
     *) die "unexpected boot configuration inspection result: $result" ;;
   esac
@@ -343,6 +339,7 @@ fi
 install -o root -g root -m 0755 "$SCRIPT_DIR/scripts/verify_install.sh" "$INSTALL_SCRIPTS/verify_install.sh"
 install -o root -g root -m 0755 "$SCRIPT_DIR/scripts/uninstall.sh" "$INSTALL_SCRIPTS/uninstall.sh"
 install -o root -g root -m 0755 "$SCRIPT_DIR/scripts/config_txt_inspector.py" "$INSTALL_SCRIPTS/config_txt_inspector.py"
+install -o root -g root -m 0755 "$SCRIPT_DIR/scripts/check_gpio.py" "$INSTALL_SCRIPTS/check_gpio.py"
 install -o root -g root -m 0755 "$SCRIPT_DIR/scripts/python_source_validator.py" "$INSTALL_SCRIPTS/python_source_validator.py"
 install -o root -g root -m 0755 "$SCRIPT_DIR/scripts/wheel_validator.py" "$INSTALL_SCRIPTS/wheel_validator.py"
 (
@@ -386,6 +383,12 @@ PY
 "$VENV/bin/python" -B "$INSTALL_SCRIPTS/python_source_validator.py" \
   --directory "$INSTALL_SRC"
 
+if [[ "$PLATFORM_MODEL" == pi5 ]]; then
+  CURRENT_STEP="checking the Pi 5 GPIO backend"
+  (cd "$TEMP_DIR" && "$VENV/bin/python" -sB "$INSTALL_SCRIPTS/check_gpio.py" --require-rp1) || \
+    die "GPIO Zero must select the RP1 header chip; check the Raspberry Pi OS packages and kernel"
+fi
+
 CURRENT_STEP="adding device-access groups"
 NEW_GROUPS=()
 for group in dialout video input gpio i2c; do
@@ -414,7 +417,13 @@ if (( ${#MISSING_CONFIG_LINES[@]} > 0 )); then
   {
     printf '\n%s\n' "$CONFIG_BEGIN"
     printf '[all]\n'
-    printf '%s\n' "${MISSING_CONFIG_LINES[@]}"
+    for setting in "${MISSING_CONFIG_LINES[@]}"; do
+      if [[ "$setting" == 'dtoverlay=dwc2,dr_mode=host' ]]; then
+        printf '[pi02]\n%s\n[all]\n' "$setting"
+      else
+        printf '%s\n' "$setting"
+      fi
+    done
     printf '%s\n' "$CONFIG_END"
   } >>"$BOOT_CONFIG"
   CONFIG_CHANGED=1
@@ -454,7 +463,9 @@ CURRENT_STEP="recording installer state"
 install -d -o root -g root -m 0700 "$STATE_DIR"
 STATE_TMP="$TEMP_DIR/install-state.env"
 {
-  printf 'STATE_VERSION=%q\n' 1
+  printf 'STATE_VERSION=%q\n' 2
+  printf 'PLATFORM_MODEL=%q\n' "$PLATFORM_MODEL"
+  printf 'HARDWARE_MODEL=%q\n' "$MODEL"
   printf 'TARGET_USER=%q\n' "$TARGET_USER"
   printf 'TARGET_GROUP=%q\n' "$TARGET_GROUP"
   printf 'TARGET_HOME=%q\n' "$TARGET_HOME"
