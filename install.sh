@@ -252,7 +252,8 @@ fi
 
 CONFIG_REPORT="$TEMP_DIR/config-report.tsv"
 if ! python3 "$SCRIPT_DIR/scripts/config_txt_inspector.py" \
-    --model "$PLATFORM_MODEL" --config "$BOOT_CONFIG" >"$CONFIG_REPORT"; then
+    --model "$PLATFORM_MODEL" --device-tree-model "$MODEL" \
+    --config "$BOOT_CONFIG" >"$CONFIG_REPORT"; then
   die "boot configuration or an included file cannot be evaluated safely"
 fi
 MISSING_CONFIG_LINES=()
@@ -383,11 +384,18 @@ PY
 "$VENV/bin/python" -B "$INSTALL_SCRIPTS/python_source_validator.py" \
   --directory "$INSTALL_SRC"
 
-if [[ "$PLATFORM_MODEL" == pi5 ]]; then
-  CURRENT_STEP="checking the Pi 5 GPIO backend"
-  (cd "$TEMP_DIR" && "$VENV/bin/python" -sB "$INSTALL_SCRIPTS/check_gpio.py" --require-rp1) || \
-    die "GPIO Zero must select the RP1 header chip; check the Raspberry Pi OS packages and kernel"
-fi
+case "$PLATFORM_MODEL" in
+  pi3)
+    CURRENT_STEP="checking the Pi 3 GPIO backend"
+    (cd "$TEMP_DIR" && "$VENV/bin/python" -sB "$INSTALL_SCRIPTS/check_gpio.py" --require-bcm2835) || \
+      die "GPIO Zero must select the BCM2835 header chip; check the Raspberry Pi OS packages and kernel"
+    ;;
+  pi5)
+    CURRENT_STEP="checking the Pi 5 GPIO backend"
+    (cd "$TEMP_DIR" && "$VENV/bin/python" -sB "$INSTALL_SCRIPTS/check_gpio.py" --require-rp1) || \
+      die "GPIO Zero must select the RP1 header chip; check the Raspberry Pi OS packages and kernel"
+    ;;
+esac
 
 CURRENT_STEP="adding device-access groups"
 NEW_GROUPS=()

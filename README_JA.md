@@ -4,7 +4,7 @@
 
 **AstroEQ用スタンドアロン太陽オートガイダー**
 
-AstroEQ Solar Auto Guiderは、Raspberry Pi Zero 2 W、Raspberry Pi 4 Model B、Raspberry Pi 5向けのPC不要の太陽GoTo・オートガイドコントローラーです。AstroEQ赤道儀コントローラーへ直接USB接続します。GPSから位置とUTCを取得、USBカメラで太陽中心を検出し、ガイドパルスでRA・DECを制御します。
+AstroEQ Solar Auto Guiderは、Raspberry Pi Zero 2 W、Raspberry Pi 3 Model BおよびModel B Plus、Raspberry Pi 4 Model B、Raspberry Pi 5 Model B向けのPC不要の太陽GoTo・オートガイドコントローラーです。AstroEQ赤道儀コントローラーへ直接USB接続します。GPSから位置とUTCを取得、USBカメラで太陽中心を検出し、ガイドパルスでRA・DECを制御します。
 
 システムの一例を以下の画像で示します。
 
@@ -16,10 +16,10 @@ AstroEQ Solar Auto Guiderは、Raspberry Pi Zero 2 W、Raspberry Pi 4 Model B、
 
 ## 簡単インストール
 
-インストーラーは **Raspberry Pi Zero 2 W**、**Raspberry Pi 4 Model B**、**Raspberry Pi 5** に対応します。OS要件はDebian 13（Trixie）およびARM64です。以下の標準手順では、Raspberry Pi Desktop搭載の **Raspberry Pi OS (64-bit)** を使用します。
+インストーラーは **Raspberry Pi Zero 2 W**、**Raspberry Pi 3 Model B**、**Raspberry Pi 3 Model B Plus**、**Raspberry Pi 4 Model B**、**Raspberry Pi 5 Model B** に対応します。Pi 3 Model B Plusはソフトウェア対応済みで自動テストに合格しています。実機は未検証です。各機種の検証結果は第6.1節を参照してください。OS要件はDebian 13（Trixie）およびARM64です。以下の標準手順では、Raspberry Pi Desktop搭載の **Raspberry Pi OS (64-bit)** を使用します。
 
-1. Raspberry Pi Imagerで、使用する基板に合わせて **Raspberry Pi Zero 2 W**、**Raspberry Pi 4**、**Raspberry Pi 5** のいずれかを選択します。
-2. OS一覧の一番上にある **Raspberry Pi OS (64-bit)** を選択します。説明欄には **A port of Debian Trixie with the Raspberry Pi Desktop** と表示されます。
+1. Raspberry Pi Imagerで、使用する基板に対応するデバイスを選択します。Pi 3 Model BとModel B Plusは、いずれも **Raspberry Pi 3** を選択します。
+2. OS一覧で、Debian 13（Trixie）ベースでRaspberry Pi Desktopを搭載する **Raspberry Pi OS (64-bit)** を選択します。Pi 3では、説明欄で64ビットのTrixieイメージであることを確認してください。
 3. Imagerでネットワークを設定してSSHを有効にし、OSをmicroSDカードに書き込んでRaspberry Piを起動します。
 
 Raspberry Piがネットワークにつながり、Gitが使える状態になったら、次を実行します。
@@ -66,7 +66,7 @@ sudo bash /opt/astroeq-solar-auto-guider/scripts/uninstall.sh --stop-active
 
 ![AstroEQ Solar Auto Guiderケース内部](images/IMG_5226.jpeg)
 
-ケース内にはRaspberry Pi Zero 2W、 OLEDモジュール、前面操作部、状態表示LEDと配線を収めています。GPS、AstroEQ、UVC接続のUSBカメラはRaspberry PiのUSBホスト経路へ接続します。
+写真のケース内にはRaspberry Pi Zero 2 W、OLEDモジュール、前面操作部、状態表示LEDと配線を収めています。他の対応機種には、基板の寸法に合い、各端子にアクセスできるケースを選びます。GPS、AstroEQ、UVC接続のUSBカメラはRaspberry PiのUSBホスト経路へ接続します。
 
 この写真は実機の記録として掲載しています。
 
@@ -74,7 +74,7 @@ sudo bash /opt/astroeq-solar-auto-guider/scripts/uninstall.sh --stop-active
 
 | 機器 | 実機構成 |
 |---|---|
-| コンピューター | Raspberry Pi Zero 2W |
+| コンピューター | Raspberry Pi Zero 2 W（写真の構成）、Pi 3 Model BまたはB Plus、Pi 4 Model B、Pi 5 Model Bのいずれか。検証状況は第6.1節を参照。 |
 | 表示器 | 1.5" OLED MC01506、128×128、I2Cアドレス`0x3C` |
 | スイッチ | GoToスイッチ、HOMEスイッチ、押しボタン式スイッチ |
 | スイッチ付きロータリーエンコーダ| EC12PLGRSDVF-D-25K-24-24C-31/0 |
@@ -100,16 +100,17 @@ sudo bash /opt/astroeq-solar-auto-guider/scripts/uninstall.sh --stop-active
 |---|---|
 | microSDカード | Piの起動メディア。容量・型番は要実機確認。 |
 | Pi用電源・電源ケーブル | 機種に合った端子と電流定格を下表で確認します。 |
-| USBハブ・micro-USB OTGアダプターまたはホスト用ケーブル | 3台のUSB機器を接続する構成例。ハブの型番・給電方式、実際の接続部品は要実機確認。 |
+| USBハブ・micro-USB OTGアダプターまたはホスト用ケーブル | Zero 2 WではOTGアダプターまたはホスト用ケーブルを使います。USB-Aホスト端子を備える機種では必要に応じてハブを使用します。ハブの型番・給電方式と接続部品を確認してください。 |
 | LED用電流制限抵抗 | LEDをGPIOから直接駆動する場合は各LEDに1本。実機の抵抗値は要実機確認。 |
 | 10 nFコンデンサー | エンコーダのA・B各入力からGNDへ1個ずつ、計2個。安定版ソースに記載されている配線です。 |
 | ケース・固定部品・配線材 | Pi、OLED、LED、操作部品を固定・配線。部品型番は要実機確認。 |
 
-Zero 2 Wは、micro-USBデータ端子からOTGアダプターまたはホスト用ケーブルでUSBハブにつなぎます。基板への給電には別の `PWR IN` 端子を使用します。Pi 4 Model BとPi 5は、周辺機器をUSB-Aホスト端子に接続します。AstroEQのUSBシリアル、USB GPS、USBガイドカメラは直接または適切に給電したハブ経由で接続します。赤道儀の駆動電源はAstroEQと赤道儀の仕様に従って接続します。
+Zero 2 Wは、micro-USBデータ端子からOTGアダプターまたはホスト用ケーブルでUSBハブにつなぎます。基板への給電には別の `PWR IN` 端子を使用します。Pi 3 Model BおよびB Plus、Pi 4 Model B、Pi 5 Model Bは、周辺機器をUSB-Aホスト端子に接続します。AstroEQのUSBシリアル、USB GPS、USBガイドカメラは直接または適切に給電したハブ経由で接続します。赤道儀の駆動電源はAstroEQと赤道儀の仕様に従って接続します。
 
 | 機種 | 推奨電源 |
 |---|---|
 | Zero 2 W | 5.1 V / 2 A、micro-USB |
+| Pi 3 Model B / Model B Plus | 5.1 V / 2.5 A、micro-USB |
 | Pi 4 Model B | 5.1 V / 3 A、USB-C |
 | Pi 5 | 公式27 W USB-C電源（5.1 V / 5 Aモード） |
 
@@ -117,7 +118,7 @@ Pi 5でカメラを連続使用する場合は、Active Coolerまたは通気性
 
 ## 4. Raspberry PiのGPIO接続
 
-以下の40ピンヘッダー配線は3機種共通です。GPIO番号は**BCM番号**です。物理ピン番号はヘッダー上の位置を示します。
+以下の40ピンヘッダー配線は全対応機種で共通です。GPIO番号は**BCM番号**です。物理ピン番号はヘッダー上の位置を示します。
 
 | 部品 | BCM GPIO | 物理ピン番号 | 接続・役割 |
 |---|---:|---:|---|
@@ -138,7 +139,7 @@ GPIO配線は3.3V系で行います。GPIO端子へ5Vを直接接続しないで
 
 ## 5. 操作の流れ
 
-AstroEQ Solar Auto Guiderは、Raspberry Pi Zero 2Wを使ったスタンドアロン太陽GoTo・オートガイダーです。起動時の確認が完了すると、太陽GoTo、追尾、手動操作、オートガイド、HOME復帰の順に操作できます。本章では、コントローラーのLEDとOLED画面を写真で示しながら、操作方法を説明します。
+AstroEQ Solar Auto Guiderは、スタンドアロン太陽GoTo・オートガイダーです。起動時の確認が完了すると、太陽GoTo、追尾、手動操作、オートガイド、HOME復帰の順に操作できます。本章では、従来のRaspberry Pi Zero 2 W実機のLEDとOLED画面を写真で示しながら、操作方法を説明します。
 
 > **安全上の注意：** 太陽観測には適切な太陽観測用光学系とフィルターを使用してください。GoTo・追尾・HOME動作中は赤道儀の可動範囲やケーブルを監視し、異常時にモーター駆動電源を遮断できるようにしてください。GoToスイッチやHOMEスイッチは緊急停止装置ではありません。
 
@@ -255,13 +256,21 @@ HOME位置はAstroEQの**モーターカウンターから記録した基準位�
 
 上表は、aptでシステム全体に導入した従来のZero 2 W実機の環境です。ワンコマンドインストーラーはPython仮想環境を作成します。Debianリポジトリの更新により、提供されるパッケージのバージョンは変わる場合があります。
 
-| 対応機種 | 最終版の実機試験結果 |
+| 対応機種 | 検証状況 |
 |---|---|
-| Raspberry Pi Zero 2 W | 合格 |
-| Raspberry Pi 4 Model B | Rev 1.5で合格 |
-| Raspberry Pi 5 | Model B Rev 1.0で合格 |
+| Raspberry Pi Zero 2 W | 実機検証済み |
+| Raspberry Pi 3 Model B | Rev 1.2で実機検証済み |
+| Raspberry Pi 3 Model B Plus | ソフトウェア対応済み・自動テスト合格。実機未検証。 |
+| Raspberry Pi 4 Model B | Rev 1.5で実機検証済み |
+| Raspberry Pi 5 Model B | Rev 1.0で実機検証済み |
 
-3機種すべてで、最終版の初回インストール、再インストール、再起動後の実機動作を確認しました。各機種で再インストール前後の `/boot/firmware/config.txt` のSHA-256が一致し、設定の重複がないことも確認しました。
+Zero 2 W、Pi 4 Model B、Pi 5 Model Bでは、初回インストール、再インストール、再起動後の実機動作を確認しました。これらの機種では再インストール前後の `/boot/firmware/config.txt` のSHA-256が一致し、設定の重複がないことも確認しました。
+
+2026年12月1日、Debian 13.7 Trixie（ARM64、`aarch64`カーネル `6.18.50+rpt-rpi-v8`）、Python 3.13.5のPi 3 Model B Rev 1.2（`pi3`）でインストーラーが正常終了しました。安定版Pythonソース16本のSHA-256がすべて一致し、再起動後にsystemdがサービスを自動起動しました。I2C、OLED、ロータリーエンコーダ、GPS、AstroEQ、USBカメラを認識しました。初回のハードウェア検証は0件の失敗、2件の警告（GPS未測位とカメラの800×600・15 fpsモード）でした。ユーザーが電源問題を解消した後、ASAGの実動作試験に合格したことを確認しました。
+
+### Pi 3のGPIO
+
+検証したPi 3 Model Bでは、GPIO Zero 2.0.1が`lgpio`経由で`gpiochip0`を選択しました。Pi 3の両機種では、インストーラーとハードウェア検証が、選択されたヘッダー用コントローラーのラベルが`pinctrl-bcm2835`であることを確認します。検証に失敗した場合は、`gpiodetect`でラベルを調べ、サービスの実行ユーザーが`gpio`グループに所属していることを確認してください。
 
 ### Pi 5のGPIOトラブルシューティング
 
@@ -273,7 +282,7 @@ Pi 5の40ピンヘッダーのGPIOは、RP1 I/Oコントローラーが扱いま
 
 ### 6.2 I2C・USBホスト・ロータリーエンコーダ
 
-対応する3機種すべてで、`/boot/firmware/config.txt`に次の設定が必要です。
+Pi 3の両機種を含むすべての対応機種で、`/boot/firmware/config.txt`に次の設定が必要です。
 
 ```ini
 dtparam=i2c_arm=on
@@ -286,7 +295,7 @@ Raspberry Pi Zero 2 Wだけは、micro-USBデータ端子をホストモード�
 dtoverlay=dwc2,dr_mode=host
 ```
 
-Pi 4 Model BとPi 5は専用USB-Aホスト端子を使用します。インストーラーはZero 2 Wで不足している場合に、`[pi02]`の下へ`dwc2`ホスト設定を追加します。
+Pi 3 Model BおよびB Plus、Pi 4 Model B、Pi 5 Model Bは専用USB-Aホスト端子を使用します。インストーラーはZero 2 Wで不足している場合に、`[pi02]`の下へ`dwc2`ホスト設定を追加します。
 
 ブート設定の変更後は再起動します。ロータリーエンコーダoverlayは、プログラムが`evdev`を介して読むLinux入力デバイスを作成します。
 
@@ -358,6 +367,16 @@ sudo usermod -aG dialout,video,input,gpio,i2c USERNAME
 
 第6.2節の設定を適用して再起動し、第6.3節の依存パッケージを導入した後に確認します。以下は、統合プログラムを起動する前に、サービスの実行ユーザーで行います。`lsusb`がない場合は、aptで`usbutils`を導入してください。
 
+**低電圧のトラブルシューティング**
+
+Raspberry Pi OSで、周辺機器を接続した状態で次のコマンドを実行します。
+
+```bash
+vcgencmd get_throttled
+```
+
+正常時の期待値は`throttled=0x0`です。Pi 3 Model Bの初回検証では`0x50005`が記録され、現在および過去の低電圧とスロットリングを示していました。低電圧が検出された場合は、第3.1節に沿って電源とケーブルを確認し、再起動して再測定してください。[Raspberry Piのスロットリング状態フラグ](https://www.raspberrypi.com/documentation/computers/os.html#get_throttled)。
+
 **OLED**
 
 ```bash
@@ -410,7 +429,7 @@ v4l2-ctl -d /dev/video0 --list-formats-ext
 
 ### 7.1 ワンコマンドインストーラ
 
-対応する3機種では、同じリポジトリをcloneし、同じインストーラーを実行します。OS要件はDebian 13（Trixie）、`dpkg`アーキテクチャ`arm64`、64-bit ARMカーネル（`aarch64`）です。
+第6.1節の全対応機種で同じインストーラーを使用します。Pi 3の両機種は`pi3`として識別されます。OS要件はDebian 13（Trixie）、`dpkg`アーキテクチャ`arm64`、64-bit ARMカーネル（`aarch64`）です。
 
 ```bash
 git clone https://github.com/jun1wata/AstroEQ-Solar-Auto-Guider.git
@@ -431,6 +450,8 @@ sudo bash install.sh --reboot
 ```bash
 sudo bash /opt/astroeq-solar-auto-guider/scripts/verify_install.sh --post-reboot --hardware
 ```
+
+Pi 3では、GPIO検証の合格と`pinctrl-bcm2835`の表示、`/dev/i2c-1`へのアクセス、`0x3c`でのOLEDと`rotary@5`でのエンコーダーの検出を確認してください。GPS測位やカメラモードの警告が出た場合は、第6.4節を参照してください。
 
 アンインストール前には第12章の通常停止を行い、赤道儀が停止していることを確認してください。アンインストーラは`--stop-active`を明示しない限り、動作中のサービスを停止しません。管理対象ファイルと実行データは削除せず`/var/backups/astroeq-solar-auto-guider`へ退避し、他のソフトウェアも使用し得るDebianパッケージは残します。
 

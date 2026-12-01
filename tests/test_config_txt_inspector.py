@@ -25,6 +25,7 @@ class ConfigInspectorTests(unittest.TestCase):
         text: str,
         includes: dict[str, str] | None = None,
         model: str = "pi02",
+        device_tree_model: str | None = None,
     ):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -35,7 +36,11 @@ class ConfigInspectorTests(unittest.TestCase):
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content, encoding="utf-8")
-        return ConfigInspector(config, model=model).inspect(), config
+        return ConfigInspector(
+            config,
+            model=model,
+            device_tree_model=device_tree_model,
+        ).inspect(), config
 
     def test_cm5_dwc2_is_ignored_and_zero2_setting_is_missing(self):
         result, _ = self.inspect("[cm5]\ndtoverlay=dwc2,dr_mode=host\n")
@@ -157,13 +162,15 @@ class ConfigInspectorTests(unittest.TestCase):
         )
         self.assertEqual(result.missing, list(ALL_MANAGED_SETTINGS))
 
-    def test_pi5_model_detection_cli(self):
+    def test_supported_model_detection_cli(self):
         inspector = REPOSITORY_ROOT / "scripts" / "config_txt_inspector.py"
         for model, expected in (
             ("Raspberry Pi 5", "pi5"),
             ("Raspberry Pi 5 Model B Rev 1.0", "pi5"),
             ("Raspberry Pi 5 Rev 1.1", "pi5"),
             ("Raspberry Pi 5 Model B Rev 2.10", "pi5"),
+            ("Raspberry Pi 3 Model B Rev 1.2", "pi3"),
+            ("Raspberry Pi 3 Model B Plus Rev 1.3", "pi3"),
             ("Raspberry Pi 4 Model B Rev 1.5", "pi4"),
             ("Raspberry Pi Zero 2 W Rev 1.0", "pi02"),
         ):
@@ -179,7 +186,7 @@ class ConfigInspectorTests(unittest.TestCase):
         for model in (
             "Raspberry Pi 500 Rev 1.0", "Raspberry Pi 500 Plus",
             "Raspberry Pi Compute Module 5 Rev 1.0", "Raspberry Pi 400",
-            "Raspberry Pi Zero W Rev 1.1", "Raspberry Pi 3 Model B Plus",
+            "Raspberry Pi Zero W Rev 1.1", "Raspberry Pi 3 Model A Plus",
         ):
             with self.subTest(model=model):
                 result = subprocess.run(
@@ -236,6 +243,69 @@ class ConfigInspectorTests(unittest.TestCase):
             self.inspect("[pi5]\n" + overlay.replace("pin_a=5", "pin_a=7"), model="pi5")
         with self.assertRaisesRegex(InspectionError, "duplicate applicable setting"):
             self.inspect(f"[all]\n{overlay}\n[pi5]\n{overlay}\n", model="pi5")
+
+    def test_pi3_requires_common_settings_but_never_dwc2(self):
+        result, _ = self.inspect(
+            "[pi3]\n" + "\n".join(COMMON_REQUIRED_SETTINGS)
+            + "\n[all]\ndtoverlay=dwc2,dr_mode=peripheral\n",
+            model="pi3",
+            device_tree_model="Raspberry Pi 3 Model B Rev 1.2",
+        )
+        self.assertEqual(result.missing, [])
+        self.assertEqual(tuple(result.present), COMMON_REQUIRED_SETTINGS)
+
+    def test_pi3_model_b_ignores_pi3_plus_section_and_preserves_sections(self):
+        original = (
+            "[cm4]\ndtparam=i2c_arm=off\n"
+            "[cm5]\ndtparam=i2c_arm=off\n"
+            "[pi5]\ndtoverlay=rotary-encoder,pin_a=7,pin_b=8\n"
+            "[pi3+]\ndtparam=i2c_arm=on\n"
+            "[all]\n"
+        )
+        result, config = self.inspect(
+            original,
+            model="pi3",
+            device_tree_model="Raspberry Pi 3 Model B Rev 1.2",
+        )
+        self.assertEqual(result.missing, list(COMMON_REQUIRED_SETTINGS))
+        self.assertEqual(config.read_text(encoding="utf-8"), original)
+
+    def test_pi3_model_b_plus_accepts_pi3_plus_section(self):
+        result, _ = self.inspect(
+            "[pi3+]\n" + "\n".join(COMMON_REQUIRED_SETTINGS) + "\n",
+            model="pi3",
+            device_tree_model="Raspberry Pi 3 Model B Plus Rev 1.3",
+        )
+        self.assertEqual(result.missing, [])
+
+    def test_pi3_reinstall_has_no_duplicates_and_keeps_other_sections(self):
+        original = "[cm4]\nfoo=1\n[cm5]\nfoo=2\n[pi5]\nfoo=3\n[all]\n"
+        first, config = self.inspect(
+            original,
+            model="pi3",
+            device_tree_model="Raspberry Pi 3 Model B Rev 1.2",
+        )
+        with config.open("a", encoding="utf-8") as output:
+            output.write("\n[all]\n" + "\n".join(first.missing) + "\n")
+        second = ConfigInspector(
+            config,
+            model="pi3",
+            device_tree_model="Raspberry Pi 3 Model B Rev 1.2",
+        ).inspect()
+        self.assertEqual(second.missing, [])
+        final_text = config.read_text(encoding="utf-8")
+        self.assertTrue(final_text.startswith(original))
+        for setting in COMMON_REQUIRED_SETTINGS:
+            self.assertEqual(final_text.count(setting), 1)
+        self.assertNotIn("dtoverlay=dwc2,dr_mode=host", final_text)
+
+    def test_device_tree_model_must_match_selected_model(self):
+        with self.assertRaisesRegex(InspectionError, "does not match"):
+            self.inspect(
+                "[all]\n",
+                model="pi3",
+                device_tree_model="Raspberry Pi 4 Model B Rev 1.5",
+            )
 
 
 if __name__ == "__main__":

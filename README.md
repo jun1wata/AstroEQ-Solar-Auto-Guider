@@ -4,7 +4,7 @@
 
 **Standalone Solar GoTo and Autoguiding Controller for AstroEQ**
 
-AstroEQ Solar Auto Guider is a standalone solar GoTo and autoguiding controller for Raspberry Pi Zero 2 W, Raspberry Pi 4 Model B, and Raspberry Pi 5. It connects directly to the AstroEQ equatorial mount controller via USB. It obtains the observing location and UTC from GPS, detects the Sun's center using a USB camera, and controls RA and DEC with guiding pulses.
+AstroEQ Solar Auto Guider is a standalone solar GoTo and autoguiding controller for Raspberry Pi Zero 2 W, Raspberry Pi 3 Model B and B Plus, Raspberry Pi 4 Model B, and Raspberry Pi 5 Model B. It connects directly to the AstroEQ equatorial mount controller via USB. It obtains the observing location and UTC from GPS, detects the Sun's center using a USB camera, and controls RA and DEC with guiding pulses.
 
 The following image shows an example system configuration.
 
@@ -16,10 +16,10 @@ This is an independent, unofficial project. AstroEQ and PHD2/OpenPHDGuiding are 
 
 ## Quick installation
 
-The installer supports **Raspberry Pi Zero 2 W**, **Raspberry Pi 4 Model B**, and **Raspberry Pi 5**. It requires Debian 13 (Trixie) on ARM64. The standard setup below uses **Raspberry Pi OS (64-bit)** with the Raspberry Pi Desktop.
+The installer supports **Raspberry Pi Zero 2 W**, **Raspberry Pi 3 Model B**, **Raspberry Pi 3 Model B Plus**, **Raspberry Pi 4 Model B**, and **Raspberry Pi 5 Model B**. The Pi 3 Model B Plus has software support and has passed automated tests. Hardware testing for that model is pending. See Section 6.1 for the results for each board. The installer requires Debian 13 (Trixie) on ARM64. The standard setup below uses **Raspberry Pi OS (64-bit)** with the Raspberry Pi Desktop.
 
-1. In Raspberry Pi Imager, select **Raspberry Pi Zero 2 W**, **Raspberry Pi 4**, or **Raspberry Pi 5** to match the board.
-2. In the OS list, choose the top entry, **Raspberry Pi OS (64-bit)**, whose description is **A port of Debian Trixie with the Raspberry Pi Desktop**.
+1. In Raspberry Pi Imager, select the device entry for your board. Choose **Raspberry Pi 3** for either the Pi 3 Model B or Model B Plus.
+2. In the OS list, choose **Raspberry Pi OS (64-bit)** based on Debian 13 (Trixie) with the Raspberry Pi Desktop. On Pi 3, check the OS description to confirm it is the 64-bit Trixie image.
 3. Configure networking and enable SSH in Imager, then write the OS to the microSD card and boot the Raspberry Pi.
 
 Once the Raspberry Pi is online and Git is available, run:
@@ -66,7 +66,7 @@ The recorded HOME position is a motor-counter reference; the system does not sup
 
 ![Inside the AstroEQ Solar Auto Guider enclosure](images/IMG_5226.jpeg)
 
-The enclosure houses the Raspberry Pi Zero 2W, OLED module, front-panel controls, status LEDs, and wiring. The GPS receiver, AstroEQ controller, and UVC USB camera connect through the Raspberry Pi's USB host interface.
+The pictured enclosure houses a Raspberry Pi Zero 2 W, OLED module, front-panel controls, status LEDs, and wiring. With a different supported board, select an enclosure that fits the board and gives access to its ports. The GPS receiver, AstroEQ controller, and UVC USB camera connect through the Raspberry Pi's USB host interface.
 
 This photograph documents the actual unit.
 
@@ -74,7 +74,7 @@ This photograph documents the actual unit.
 
 | Item | Actual configuration |
 |---|---|
-| Computer | Raspberry Pi Zero 2W |
+| Computer | Raspberry Pi Zero 2 W (pictured), Pi 3 Model B or B Plus, Pi 4 Model B, or Pi 5 Model B. See Section 6.1 for test status. |
 | Display | 1.5-inch OLED MC01506, 128×128, I2C address `0x3C` |
 | Switches | GoTo switch, HOME switch, and push-button switch |
 | Rotary encoder with push switch | EC12PLGRSDVF-D-25K-24-24C-31/0 |
@@ -100,16 +100,17 @@ These IDs describe the device-detection paths used for the actual hardware; comp
 |---|---|
 | microSD card | Boot media for the Pi. Verify capacity and model on the actual unit. |
 | Pi power supply and power cable | Choose the connector and current rating for the board as listed below. |
-| USB hub and micro-USB OTG adapter or host cable | Example means of connecting three USB devices. Verify the hub model, its power arrangement, and the actual connection hardware. |
+| USB hub and micro-USB OTG adapter or host cable | Use an OTG adapter or host cable on the Zero 2 W. On boards with USB-A host ports, use a hub as needed. Verify the hub model, power arrangement, and connection hardware. |
 | LED current-limiting resistors | One resistor per LED when driving LEDs directly from GPIO. Verify the resistor values on the actual unit. |
 | 10 nF capacitors | One from encoder input A to GND and one from B to GND, two total. This wiring is documented in the stable source. |
 | Enclosure, mounting hardware, and wiring | Secures and interconnects the Pi, OLED, LEDs, and controls. Verify actual component models. |
 
-On Zero 2 W, connect the USB hub to the micro-USB data port through an OTG adapter or host cable. Use the separate `PWR IN` port to power the board. Pi 4 Model B and Pi 5 use their USB-A host ports for the peripherals. Connect the AstroEQ USB serial interface, USB GPS receiver, and USB guide camera directly or through a suitably powered hub. Connect the mount drive power supply according to the AstroEQ and mount specifications.
+On Zero 2 W, connect the USB hub to the micro-USB data port through an OTG adapter or host cable. Use the separate `PWR IN` port to power the board. Pi 3 Model B and B Plus, Pi 4 Model B, and Pi 5 Model B use their USB-A host ports for the peripherals. Connect the AstroEQ USB serial interface, USB GPS receiver, and USB guide camera directly or through a suitably powered hub. Connect the mount drive power supply according to the AstroEQ and mount specifications.
 
 | Board | Recommended power supply |
 |---|---|
 | Zero 2 W | 5.1 V / 2 A, micro-USB |
+| Pi 3 Model B / Model B Plus | 5.1 V / 2.5 A, micro-USB |
 | Pi 4 Model B | 5.1 V / 3 A, USB-C |
 | Pi 5 | Official 27 W USB-C Power Supply (5.1 V / 5 A mode) |
 
@@ -117,7 +118,7 @@ For sustained camera capture on Pi 5, use an Active Cooler or a ventilated case 
 
 ## 4. Raspberry Pi GPIO Connections
 
-The three boards use the same 40-pin wiring below. GPIO identifiers are **BCM numbers**. The physical pin column refers to the position on the header.
+All supported boards use the same 40-pin wiring below. GPIO identifiers are **BCM numbers**. The physical pin column refers to the position on the header.
 
 | Part | BCM GPIO | Physical pin | Connection or function |
 |---|---:|---:|---|
@@ -138,7 +139,7 @@ Use 3.3 V-compatible GPIO wiring. Never apply 5 V directly to a GPIO pin.
 
 ## 5. Operating Procedure
 
-AstroEQ Solar Auto Guider is a standalone solar GoTo and autoguiding controller built around the Raspberry Pi Zero 2W. Once startup checks are complete, the operating sequence is solar GoTo, tracking, manual control, autoguiding, and return HOME. This chapter explains operation using photographs of the controller LEDs and OLED screens.
+AstroEQ Solar Auto Guider is a standalone solar GoTo and autoguiding controller. Once startup checks are complete, the operating sequence is solar GoTo, tracking, manual control, autoguiding, and return HOME. This chapter explains operation using photographs of the LEDs and OLED screens on the original Raspberry Pi Zero 2 W unit.
 
 > **Safety:** Use appropriate solar-observation optics and filters. Monitor the mount's range of motion and cables during GoTo, tracking, and HOME operations, and make sure you can disconnect motor drive power in an emergency. The GoTo and HOME switches are not emergency-stop devices.
 
@@ -255,13 +256,21 @@ The HOME position is **a reference saved from AstroEQ motor counters**, not an a
 
 The table above describes the original Zero 2 W unit, which uses a system-wide apt installation. The one-command installer sets up a Python virtual environment. Package versions may change as the Debian repositories are updated.
 
-| Supported board | Final installer and hardware test |
+| Supported board | Verification status |
 |---|---|
-| Raspberry Pi Zero 2 W | Passed |
-| Raspberry Pi 4 Model B | Passed on Rev 1.5 |
-| Raspberry Pi 5 | Passed on Model B Rev 1.0 |
+| Raspberry Pi Zero 2 W | Hardware verified |
+| Raspberry Pi 3 Model B | Hardware verified on Rev 1.2 |
+| Raspberry Pi 3 Model B Plus | Software support and automated tests passed. Hardware testing pending. |
+| Raspberry Pi 4 Model B | Hardware verified on Rev 1.5 |
+| Raspberry Pi 5 Model B | Hardware verified on Rev 1.0 |
 
-All three boards passed initial installation, reinstallation, and hardware operation after reboot. On each board, the SHA-256 of `/boot/firmware/config.txt` matched before and after reinstallation, and no duplicate settings were added.
+The Zero 2 W, Pi 4 Model B, and Pi 5 Model B passed initial installation, reinstallation, and hardware operation after reboot. On each of these boards, the SHA-256 of `/boot/firmware/config.txt` matched before and after reinstallation, and no duplicate settings were added.
+
+On December 1, 2026, the installer completed successfully on a Pi 3 Model B Rev 1.2 (`pi3`) running Debian 13.7 Trixie on ARM64 (`aarch64` kernel `6.18.50+rpt-rpi-v8`) with Python 3.13.5. All 16 stable Python source SHA-256 checks passed, and systemd started the service automatically after reboot. The checks detected I2C, the OLED, the rotary encoder, GPS, AstroEQ, and the USB camera. The initial hardware verification reported 0 failures and 2 warnings, one for GPS without a fix and one for the camera's 800×600 at 15 fps mode. The user resolved a power supply issue and subsequently confirmed successful ASAG operation.
+
+### Pi 3 GPIO
+
+On the tested Pi 3 Model B, GPIO Zero 2.0.1 selected `gpiochip0` via `lgpio`. For both Pi 3 variants, the installer and hardware verifier require the selected header controller to have the label `pinctrl-bcm2835`. If the check fails, use `gpiodetect` to check the controller label and verify that the service account belongs to the `gpio` group.
 
 ### Pi 5 GPIO troubleshooting
 
@@ -273,7 +282,7 @@ Run the post-reboot hardware verifier on each assembly. It checks the GPIO backe
 
 ### 6.2 I2C, USB Host, and Rotary Encoder
 
-All three supported boards require the following settings in `/boot/firmware/config.txt`.
+All supported boards, including both Pi 3 variants, require the following settings in `/boot/firmware/config.txt`.
 
 ```ini
 dtparam=i2c_arm=on
@@ -286,7 +295,7 @@ Only the Raspberry Pi Zero 2 W additionally requires its micro-USB data port to 
 dtoverlay=dwc2,dr_mode=host
 ```
 
-Pi 4 Model B and Pi 5 use dedicated USB-A host ports. The installer places a missing `dwc2` line under `[pi02]` on Zero 2 W.
+Pi 3 Model B and B Plus, Pi 4 Model B, and Pi 5 Model B use dedicated USB-A host ports. The installer places a missing `dwc2` line under `[pi02]` on Zero 2 W.
 
 Reboot after changing the boot configuration. The rotary-encoder overlay creates a Linux input device that the program reads through `evdev`.
 
@@ -358,6 +367,16 @@ After changing group memberships, log out and back in or reboot. Before enabling
 
 Apply the settings in Section 6.2, reboot, and install the dependencies in Section 6.3 before running these checks. Run them as the service user before starting the integrated program. If `lsusb` is unavailable, install `usbutils` with apt.
 
+**Low-voltage troubleshooting**
+
+On Raspberry Pi OS, run the following command with the peripherals attached.
+
+```bash
+vcgencmd get_throttled
+```
+
+The expected result under normal conditions is `throttled=0x0`. The first Pi 3 Model B test recorded `0x50005`, indicating current and previously recorded undervoltage and throttling. If you encounter undervoltage, check the power supply and cable against Section 3.1, then reboot and run the check again. See the [Raspberry Pi throttling status flags](https://www.raspberrypi.com/documentation/computers/os.html#get_throttled).
+
 **OLED**
 
 ```bash
@@ -410,7 +429,7 @@ The default device for integrated startup is `/dev/video0`. Verify that this nod
 
 ### 7.1 One-Command Installer
 
-On any of the three supported boards, clone the repository and run the same installer. It requires Debian 13 (Trixie), `dpkg` architecture `arm64`, and a 64-bit ARM kernel (`aarch64`).
+Use the same installer on any supported board listed in Section 6.1. It identifies both Pi 3 variants as `pi3` and requires Debian 13 (Trixie), `dpkg` architecture `arm64`, and a 64-bit ARM kernel (`aarch64`).
 
 ```bash
 git clone https://github.com/jun1wata/AstroEQ-Solar-Auto-Guider.git
@@ -431,6 +450,8 @@ After reboot, run the read-only installation and hardware checks. Device checks 
 ```bash
 sudo bash /opt/astroeq-solar-auto-guider/scripts/verify_install.sh --post-reboot --hardware
 ```
+
+On Pi 3, check for a passing GPIO result with `pinctrl-bcm2835`, access to `/dev/i2c-1`, and detection of the OLED at `0x3c` and encoder as `rotary@5`. Review any GPS fix or camera mode warnings using Section 6.4.
 
 To uninstall, first use the normal shutdown procedure in Chapter 12 and verify that the mount is stationary. The uninstaller refuses to stop an active service unless `--stop-active` is explicitly supplied. Managed files and runtime data are moved to `/var/backups/astroeq-solar-auto-guider` rather than deleted, and shared Debian packages are kept.
 

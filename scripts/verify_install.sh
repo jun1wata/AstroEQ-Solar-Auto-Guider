@@ -166,7 +166,8 @@ if [[ ! -r "$INSTALL_SCRIPTS/config_txt_inspector.py" ]]; then
 elif [[ -n "$DETECTED_PLATFORM_MODEL" && -x "$VENV/bin/python" ]]; then
   CONFIG_RESULT=0
   CONFIG_REPORT=$("$VENV/bin/python" -B "$INSTALL_SCRIPTS/config_txt_inspector.py" \
-    --model "$DETECTED_PLATFORM_MODEL" --config "$BOOT_CONFIG" 2>&1) || CONFIG_RESULT=$?
+    --model "$DETECTED_PLATFORM_MODEL" --device-tree-model "$MODEL" \
+    --config "$BOOT_CONFIG" 2>&1) || CONFIG_RESULT=$?
   if (( CONFIG_RESULT != 0 )); then
     fail "boot configuration inspection failed: $CONFIG_REPORT"
   elif grep -q $'^MISSING\t' <<<"$CONFIG_REPORT"; then
@@ -235,10 +236,13 @@ if (( HARDWARE )); then
     runuser -u "$TARGET_USER" -- env HOME="$TARGET_HOME" "$@"
   )
   GPIO_ARGS=()
-  [[ "$DETECTED_PLATFORM_MODEL" != pi5 ]] || GPIO_ARGS+=(--require-rp1)
+  case "$DETECTED_PLATFORM_MODEL" in
+    pi3) GPIO_ARGS+=(--require-bcm2835) ;;
+    pi5) GPIO_ARGS+=(--require-rp1) ;;
+  esac
   if GPIO_CHECK=$(as_service_user "$VENV/bin/python" -B "$INSTALL_SCRIPTS/check_gpio.py" "${GPIO_ARGS[@]}" 2>&1); then
     pass "$GPIO_CHECK (as $TARGET_USER)"
-  elif [[ "$DETECTED_PLATFORM_MODEL" == pi5 ]]; then
+  elif [[ "$DETECTED_PLATFORM_MODEL" == pi3 || "$DETECTED_PLATFORM_MODEL" == pi5 ]]; then
     fail "$GPIO_CHECK (as $TARGET_USER)"
   else
     warn "$GPIO_CHECK (as $TARGET_USER)"

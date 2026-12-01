@@ -29,17 +29,20 @@ ALL_MANAGED_SETTINGS = (
 )
 MODEL_REQUIRED_SETTINGS = {
     "pi02": ALL_MANAGED_SETTINGS,
-    # Both boards have dedicated USB host ports.
+    # These boards have dedicated USB host ports.
+    "pi3": COMMON_REQUIRED_SETTINGS,
     "pi4": COMMON_REQUIRED_SETTINGS,
     "pi5": COMMON_REQUIRED_SETTINGS,
 }
 MODEL_FILTERS = {
     "pi02": {"pi0", "pi0w", "pi02"},
+    "pi3": {"pi3"},
     "pi4": {"pi4"},
     "pi5": {"pi5"},
 }
 MODEL_NAMES = {
     "pi02": r"Raspberry Pi Zero 2 W",
+    "pi3": r"Raspberry Pi 3 Model B(?: Plus)?",
     "pi4": r"Raspberry Pi 4 Model B",
     "pi5": r"Raspberry Pi 5(?: Model B)?",
 }
@@ -60,6 +63,23 @@ def identify_model(name: str) -> str:
         if re.fullmatch(pattern + r"(?: Rev [0-9]+(?:\.[0-9]+)*)?", name.strip()):
             return model
     raise InspectionError(f"unsupported Raspberry Pi model: {name}")
+
+
+def model_filters(model: str, device_tree_model: str | None = None) -> set[str]:
+    filters = set(MODEL_FILTERS[model])
+    if device_tree_model is not None:
+        identified = identify_model(device_tree_model)
+        if identified != model:
+            raise InspectionError(
+                f"model key {model} does not match device-tree model: {device_tree_model}"
+            )
+        # [pi3] applies to both Pi 3 boards; [pi3+] is specific to Model B Plus.
+        if model == "pi3" and re.fullmatch(
+            r"Raspberry Pi 3 Model B Plus(?: Rev [0-9]+(?:\.[0-9]+)*)?",
+            device_tree_model.strip(),
+        ):
+            filters.add("pi3+")
+    return filters
 
 
 @dataclass
@@ -149,14 +169,19 @@ def managed_setting(line: str) -> str | None:
 
 
 class ConfigInspector:
-    def __init__(self, main_config: Path, model: str = "pi02") -> None:
+    def __init__(
+        self,
+        main_config: Path,
+        model: str = "pi02",
+        device_tree_model: str | None = None,
+    ) -> None:
         if model not in MODEL_REQUIRED_SETTINGS:
             raise ValueError(f"unsupported model key: {model}")
         self.main_config = main_config.resolve(strict=True)
         self.boot_root = self.main_config.parent
         self.model = model
         self.required_settings = MODEL_REQUIRED_SETTINGS[model]
-        self.state = FilterState(MODEL_FILTERS[model])
+        self.state = FilterState(model_filters(model, device_tree_model))
         self.result = InspectionResult(self.required_settings)
         self._include_stack: list[Path] = []
 
@@ -294,6 +319,10 @@ def build_parser() -> argparse.ArgumentParser:
         default="pi02",
         help="hardware model key for config.txt inspection",
     )
+    parser.add_argument(
+        "--device-tree-model",
+        help="exact /proc/device-tree/model value used for variant-specific filters",
+    )
     return parser
 
 
@@ -303,7 +332,11 @@ def main() -> int:
         if args.identify_model is not None:
             print(identify_model(args.identify_model))
             return 0
-        result = ConfigInspector(args.config, model=args.model).inspect()
+        result = ConfigInspector(
+            args.config,
+            model=args.model,
+            device_tree_model=args.device_tree_model,
+        ).inspect()
     except (InspectionError, OSError, UnicodeError) as exc:
         print(f"ERROR\t{exc}", file=sys.stderr)
         return 2
