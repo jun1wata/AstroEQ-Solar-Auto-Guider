@@ -12,7 +12,7 @@ AstroEQ Solar Auto Guiderは、Raspberry Pi シングルボードコンピュー
 
 上部左から、USB接続のGPS受信機、太陽ガイド鏡に取付たUSBカメラ、AstroEQ赤道儀コントローラー、下が今回のAstroEQ Solar Auto Guiderです。
 
-本プロジェクトは独立した非公式開発であり、AstroEQおよびPHD2/OpenPHDGuidingとは提携しておらず、承認・支援を受けたものでもありません。
+本プロジェクトは独立した非公式開発であり、AstroEQおよびPHD2/OpenPHDGuiding、Sky-Watcherとは提携しておらず、承認・支援を受けたものでもありません。
 
 ### 2026年12月22日 アップデート
 
