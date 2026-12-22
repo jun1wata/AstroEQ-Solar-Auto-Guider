@@ -4,7 +4,7 @@
 
 **Standalone Solar GoTo and Autoguiding Controller for AstroEQ**
 
-AstroEQ Solar Auto Guider is a standalone solar GoTo and autoguiding controller for Raspberry Pi Zero 2 W, Raspberry Pi 2 Model B, Raspberry Pi 3 Model B and B Plus, Raspberry Pi 4 Model B, and Raspberry Pi 5 Model B. It connects directly to AstroEQ or compatible Sky-Watcher equatorial-mode motor controllers via USB (EQ Direct). It obtains the observing location and UTC from GPS, detects the Sun's center using a USB camera, and controls RA and DEC with guiding pulses.
+AstroEQ Solar Auto Guider is a PC-free solar GoTo and autoguiding controller based on a Raspberry Pi single-board computer. It connects to an AstroEQ or Sky-Watcher equatorial mount motor controller via USB. It obtains the observing location and UTC from GPS, detects the Sun's center using a USB camera, and controls RA and DEC with guiding pulses.
 
 The following image shows an example system configuration.
 
@@ -12,18 +12,18 @@ The following image shows an example system configuration.
 
 Across the top, from left to right: a USB GPS receiver, a USB camera attached to the solar guide scope, and the AstroEQ equatorial mount controller. Below them is the AstroEQ Solar Auto Guider developed in this project.
 
-This is an independent, unofficial project. AstroEQ and PHD2/OpenPHDGuiding are not affiliated with it and have not endorsed or supported it.
+This is an independent, unofficial project. It is not affiliated with, endorsed by, or supported by AstroEQ, PHD2/OpenPHDGuiding, or Sky-Watcher.
 
 ### Update (December 22, 2026)
 
-- Automatic AstroEQ / Sky-Watcher detection, FTDI EQ Direct, mount-specific GoTo sequences, and mount-read CPR. AZ-GTi in equatorial mode has been hardware-tested for solar GoTo and autoguiding; other compatible models are unverified.
+- Automatic detection of AstroEQ and Sky-Watcher mounts, with support for FTDI USB EQ Direct cables. Solar GoTo and autoguiding have been verified on the AZ-GTi in equatorial mode. Other Sky-Watcher models have not been hardware-tested.
 - GPS and mount confirmation at startup, rotary-button calibration cancellation, and return to PRESS GOTO TO START after HOME.
-- The installed service enables AstroEQ predictive PE correction: three worm-cycle learning, 15/8 arcsec RA guard, and nonblocking RA WARN. Sky-Watcher ordinary autoguiding is supported; predictive PEC is not enabled for Sky-Watcher in this build. See [PEC details and planned model support](docs/PEC-TRIAL-JA.md).
-- Guide CSVs retain only the latest session; copy them before starting another guide session.
+- Improved guiding control, including predictive PE correction for AstroEQ: learning over three worm cycles, RA control with 15- and 8-arcsecond thresholds, and continued guiding corrections after RA WARN is displayed. Sky-Watcher supports conventional autoguiding, but predictive PEC is not supported in the current release. See [PEC details and planned model support](docs/PEC-TRIAL-JA.md).
+- Guiding log CSV files retain only the latest session. Copy any logs you wish to keep before starting the next guiding session.
 
 ## Quick installation
 
-The installer supports **Raspberry Pi Zero 2 W**, **Raspberry Pi 2 Model B**, **Raspberry Pi 3 Model B**, **Raspberry Pi 3 Model B Plus**, **Raspberry Pi 4 Model B**, and **Raspberry Pi 5 Model B**. The Pi 3 Model B Plus has software support and has passed automated tests. Hardware testing for that model is pending. See Section 6.1 for the results for each board. Debian 13 (Trixie) is required. Pi 2 uses Raspberry Pi OS (32-bit), armhf/armv7l; the other models use Raspberry Pi OS (64-bit), arm64/aarch64. Pi 2 Rev 1.1 application hardware testing passed; the revised installer was verified on an existing 32-bit installation on December 22, 2026 (0 failures, 0 warnings); systemd auto-start after reboot was verified. A clean OS installation has not been tested.
+The installer supports **Raspberry Pi Zero 2 W**, **Raspberry Pi 2 Model B**, **Raspberry Pi 3 Model B**, **Raspberry Pi 3 Model B Plus**, **Raspberry Pi 4 Model B**, and **Raspberry Pi 5 Model B**. The Pi 3 Model B Plus has software support and has passed automated tests. Hardware testing for that model is pending. See Section 6.1 for the results for each board. Debian 13 (Trixie) is required. Pi 2 uses **Raspberry Pi OS (32-bit)** (armhf, armv7l); the other supported models use **Raspberry Pi OS (64-bit)** (arm64, aarch64). Application operation has been verified on the Raspberry Pi 2 Rev 1.1.
 
 1. In Raspberry Pi Imager, select the device entry for your board. Choose **Raspberry Pi 2** for Pi 2, or **Raspberry Pi 3** for either the Pi 3 Model B or Model B Plus.
 2. Choose Debian 13 (Trixie) with Raspberry Pi Desktop: **Raspberry Pi OS (32-bit)** for Pi 2, **Raspberry Pi OS (64-bit)** for the other supported boards.
@@ -628,6 +628,26 @@ On failure, the display shows `CAL FAILED` and `PRESS: BACK`, and guide correcti
 Long-press on the guiding screen to switch to `MOUNT MANUAL` and pause automatic corrections. Solar tracking continues. If a valid calibration remains, returning to the guiding screen with the documented startup arguments acquires a fresh reference and resumes corrections.
 
 To end tracking as well, confirm that the return path is safe, then press the dedicated HOME switch while tracking. The guiding UI closes and the mount returns to the position saved immediately before GoTo once the program confirms both axes have stopped. During the return, the OLED shows `GOTO` / `HOME` / `POSITION`. Afterward the program checks the standby conditions again and returns to `PRESS GOTO` / `TO START` once they pass.
+
+### 9.7 Sky-Watcher Equatorial Mount Support
+
+The software supports the Sky-Watcher motor control protocol and directly controls the mount from a Raspberry Pi via an EQ Direct cable. On connection, it retrieves the mount model name, firmware version, and the number of steps per revolution of the RA and DEC axes.
+
+The following Sky-Watcher equatorial mounts can be identified by their model and are intended targets for solar GoTo and autoguiding support.
+
+- AZ-GTi (equatorial mode)
+- EQ3 GOTO / GOTO-W
+- EQ5 GOTO / GOTO-W
+- AZ-EQ5 GT
+- Star Adventurer GTi
+- EQ6 Pro SynScan / NEQ6 Pro SynScan
+- EQ6-R Pro
+- AZ-EQ6 Pro
+- CQ350 Pro
+
+Solar GoTo and autoguiding have been verified on the AZ-GTi using actual hardware. The other models are compatibility candidates based on the communication protocol and have not been hardware-tested.
+
+Predictive periodic error correction (PEC) for Sky-Watcher mounts is planned for a future release. The current version performs conventional autoguiding corrections.
 
 ## 10. Solar GoTo Calculations
 
