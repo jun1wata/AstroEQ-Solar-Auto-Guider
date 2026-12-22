@@ -18,7 +18,7 @@ This is an independent, unofficial project. It is not affiliated with, endorsed 
 
 - Automatic detection of AstroEQ and Sky-Watcher mounts, with support for FTDI USB EQ Direct cables. Solar GoTo and autoguiding have been verified on the AZ-GTi in equatorial mode. Other Sky-Watcher models have not been hardware-tested.
 - GPS and mount confirmation at startup, rotary-button calibration cancellation, and return to PRESS GOTO TO START after HOME.
-- Improved guiding control, including predictive PE correction for AstroEQ: learning over three worm cycles, RA control with 15- and 8-arcsecond thresholds, and continued guiding corrections after RA WARN is displayed. Sky-Watcher supports conventional autoguiding, but predictive PEC is not supported in the current release. See [PEC details and planned model support](docs/PEC-TRIAL-JA.md).
+- Improved guiding control, including predictive PE correction for AstroEQ: learning over three worm cycles, RA control with 15- and 8-arcsecond thresholds, and continued guiding corrections after RA WARN is displayed. Sky-Watcher supports conventional autoguiding, but predictive PEC is not supported in the current release. See [PEC details and planned model support](docs/PEC-TRIAL-EN.md).
 - Guiding log CSV files retain only the latest session. Copy any logs you wish to keep before starting the next guiding session.
 
 ## Quick installation
