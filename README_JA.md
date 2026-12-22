@@ -268,7 +268,7 @@ HOME位置はAstroEQの**モーターカウンターから記録した基準位�
 |---|---|
 | Raspberry Pi Zero 2 W | 実機検証済み |
 | Raspberry Pi 2 Model B | Rev 1.1 / armhfでアプリ実機動作と改修後インストーラーによる更新を確認済み（失敗0件・警告0件）。 |
-| Raspberry Pi 3 Model B | Rev 1.2で実機検証済み |
+| Raspberry Pi 3 Model B | Rev 1.2で実機検証済み。2026年12月22日、改修版の更新インストール（失敗0件・警告0件）と再起動後の自動起動確認済み。 |
 | Raspberry Pi 3 Model B Plus | ソフトウェア対応済み・自動テスト合格。実機未検証。 |
 | Raspberry Pi 4 Model B | Rev 1.5で実機検証済み |
 | Raspberry Pi 5 Model B | Rev 1.0で実機検証済み |

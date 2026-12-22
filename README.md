@@ -268,7 +268,7 @@ The table above describes the original Zero 2 W unit, which uses a system-wide a
 |---|---|
 | Raspberry Pi Zero 2 W | Hardware verified |
 | Raspberry Pi 2 Model B | Rev 1.1 / armhf application and revised installer tested on hardware (upgrade; 0 failures, 0 warnings) |
-| Raspberry Pi 3 Model B | Hardware verified on Rev 1.2 |
+| Raspberry Pi 3 Model B | Hardware verified on Rev 1.2; updated installer and reboot auto-start verified Dec 22, 2026 (0 failures, 0 warnings at installation) |
 | Raspberry Pi 3 Model B Plus | Software support and automated tests passed. Hardware testing pending. |
 | Raspberry Pi 4 Model B | Hardware verified on Rev 1.5 |
 | Raspberry Pi 5 Model B | Hardware verified on Rev 1.0 |
