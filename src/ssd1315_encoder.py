@@ -31,6 +31,7 @@ class UIEncoder:
         self.shorts = 0
         self.longs = 0
         self.press_at = None
+        self.calibration_cancel = None
         self.long_s = long_s
         self.events_per_click = events_per_click
         self.accumulator = 0
@@ -97,9 +98,33 @@ class UIEncoder:
                     print(f'rotary-encoder 読み取りエラー: {exc}', flush=True)
                 break
 
+    def begin_calibration_cancel(self):
+        with self.lock:
+            if self.calibration_cancel is not None:
+                raise RuntimeError('calibration already active')
+            self.calibration_cancel = threading.Event()
+            self.press_at = None
+            self.rotations.clear()
+            self.shorts = self.longs = 0
+            return self.calibration_cancel
+
+    def end_calibration_cancel(self):
+        with self.lock:
+            cancelled = self.calibration_cancel.is_set()
+            self.calibration_cancel = None
+            self.press_at = None
+            self.rotations.clear()
+            self.shorts = self.longs = 0
+            self.accumulator = 0
+            return cancelled
+
     def _pressed(self):
         with self.lock:
-            self.press_at = time.monotonic()
+            if self.calibration_cancel is not None:
+                self.calibration_cancel.set()
+                self.press_at = None  # Consume the matching release as well.
+            else:
+                self.press_at = time.monotonic()
 
     def _released(self):
         now = time.monotonic()

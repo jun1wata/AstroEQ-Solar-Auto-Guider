@@ -1,10 +1,11 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """太陽GoTo統合起動専用のSH1107 128x128表示。
 
 GoTo/追尾・GPIOの制御は行わない。既存OLED UIが動き出す前だけ
 タイトル画面とGoTo中画面を表示する。1台のOLEDを同時に開かない。
 """
+from datetime import datetime
 from PIL import Image, ImageDraw, ImageFont
 
 
@@ -92,8 +93,9 @@ STATUS_LINES = {
     'GPS_MISSING': ('GPS NOT FOUND', 'CHECK USB GPS'),
     'GPS_WAIT': ('WAITING FOR GPS',),
     'GPS_NO_FIX': ('NO GPS FIX',),
-    'ASTRO_MISSING': ('ASTROEQ', 'NOT FOUND'),
-    'ASTRO_NO_RESPONSE': ('ASTROEQ', 'NO RESPONSE'),
+    'ASTRO_MISSING': ('MOUNT', 'NOT FOUND'),
+    'ASTRO_NO_RESPONSE': ('MOUNT', 'NO RESPONSE'),
+    'ASTRO_READ_ONLY': ('MOUNT FOUND', 'READ ONLY'),
     'CAMERA_MISSING': ('CAMERA NOT FOUND',),
     'CAMERA_FRAME_ERROR': ('CAMERA OPEN ERROR', 'CHECK USB CAMERA'),
     'SUN_LOW': ('SUN BELOW', 'HORIZON'),
@@ -102,6 +104,52 @@ STATUS_LINES = {
     'START_CAMERA': ('STARTING', 'CAMERA...'),
     'READY': ('PRESS GOTO', 'TO START'),
 }
+
+
+def gps_display_lines(info):
+    utc = datetime.fromisoformat(info['utc'])
+    local = datetime.fromisoformat(info['local'])
+    alt = info['alt_m']
+    return (
+        'GPS FIX',
+        f"LAT  {info['lat']:+.5f}",
+        f"LON  {info['lon']:+.5f}",
+        f'ALT  {alt:.1f} m' if alt is not None else 'ALT  -- m',
+        f"LOCAL {local:%m/%d %H:%M:%S}",
+        f"UTC   {utc:%m/%d %H:%M:%S}",
+        'PRESS ROTARY',
+        'TO CONTINUE',
+    )
+
+
+def render_gps_fix(info):
+    image = Image.new('1', (128, 128), 0)
+    draw = ImageDraw.Draw(image)
+    for index, (msg, y) in enumerate(zip(gps_display_lines(info), (1, 20, 33, 46, 61, 75, 96, 111))):
+        centered(draw, y, msg, font_for(msg, 124, 13 if index in (0, 6) else 11))
+    draw.line((5, 17, 122, 17), fill=1)
+    draw.line((5, 92, 122, 92), fill=1)
+    return image
+
+
+def mount_display_lines(info):
+    if info.get('kind') == 'astroeq':
+        return ('AstroEQ', f"FW {info['fw']}", 'STEPS / ARCSEC',
+                f"RA   {info['ra_steps']:.4f}", f"DEC  {info['dec_steps']:.4f}",
+                'PRESS ROTARY', 'TO CONTINUE')
+    name = info['name'] if info['name'] != 'Unknown' else f"Unknown (0x{info['code']})"
+    fw = ((f"FW {info['ra']}",) if info['ra'] == info['dec']
+          else (f"RA FW {info['ra']}", f"DEC FW {info['dec']}"))
+    return ('Sky-Watcher', name, *fw, 'CHECK EQ / HOME', 'PRESS ROTARY', 'TO CONTINUE')
+
+
+def render_mount_info(info):
+    image = Image.new('1', (128, 128), 0)
+    draw = ImageDraw.Draw(image)
+    lines = mount_display_lines(info)
+    for i, msg in enumerate(lines):
+        centered(draw, 4 + 17*i, msg, font_for(msg, 124, 16 if i < 2 else 12))
+    return image
 
 
 def render_status(mode):
@@ -122,10 +170,12 @@ class StartupOLED:
         self.device = sh1107(i2c(port=1, address=0x3C), width=128, height=128, rotate=0)
         self.mode = None
 
-    def show(self, mode):
+    def show(self, mode, gps_info=None, mount_info=None):
         if mode == self.mode:
             return
-        self.device.display(render_title() if mode == 'TITLE' else
+        self.device.display(render_gps_fix(gps_info) if mode == 'GPS_CONFIRM' else
+                            render_mount_info(mount_info) if mode == 'MOUNT_CONFIRM' else
+                            render_title() if mode == 'TITLE' else
                             render_goto() if mode == 'GOTO' else
                             render_home() if mode == 'HOME' else
                             render_camera_error() if mode == 'CAMERA_ERROR' else render_status(mode))

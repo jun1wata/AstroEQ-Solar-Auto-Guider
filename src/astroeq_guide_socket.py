@@ -38,6 +38,25 @@ class MotorCommandUncertain(MountSafetyFault):
         super().__init__(f'{command}: 実行結果不明: {reason}')
 
 
+def relative_goto_setup_commands(mount_kind, axis, mode, direction, count):
+    """Prepare one relative GoTo; the caller owns J and all stop checks."""
+    if mount_kind not in ("astroeq", "skywatcher", "az_gti"):
+        raise ValueError("Unrecognized GoTo protocol")
+    if axis not in (1, 2) or mode not in (0, 2) or direction not in (0, 1):
+        raise ValueError("Invalid GoTo axis, mode or direction")
+    if type(count) is not int or not 1 <= count <= 0x7FFFFF:
+        raise ValueError("Relative GoTo count out of range")
+
+    def encode(value):
+        return value.to_bytes(3, "little").hex().upper()
+
+    commands = (f"G{axis}{mode}{direction}", f"H{axis}" + encode(count))
+    if mount_kind in ("skywatcher", "az_gti"):
+        # Same breakpoint limits as the DST relative GoTo implementation.
+        commands += (f"M{axis}" + encode(min(count, 3200 if mode == 0 else 200)),)
+    return commands
+
+
 def counter_delta(before, after):
     """24bitの前後値を符号付き最短差へ変換する（半周未満の移動を想定）。"""
     return ((after - before + 0x800000) % 0x1000000) - 0x800000
@@ -91,7 +110,7 @@ def request(message, path=SOCKET_PATH, timeout=8.0):
 
 class GuideSocket:
     def __init__(self, path=SOCKET_PATH, fraction=0.95, dec_positive_dir=1,
-                 ra_positive_dir=0, manual_arcsec=20.0, gps_fix=None):
+                 ra_positive_dir=0, manual_arcsec=20.0, gps_fix=None, *, mount_kind="astroeq", pe_meta=None):
         if (not 0.25 <= fraction <= 0.95 or dec_positive_dir not in (0, 1)
                 or ra_positive_dir != 0 or not 0.5 <= manual_arcsec <= 30.0):
             raise ValueError('Invalid guide settings')
@@ -100,6 +119,10 @@ class GuideSocket:
         # 旧値以外の明示指定はそのまま使う。
         if manual_arcsec == 4.0:
             manual_arcsec = 20.0
+        if mount_kind not in ('astroeq', 'skywatcher', 'az_gti'):
+            raise ValueError('Unknown mount kind')
+        self.pe_meta = pe_meta
+        self.mount_kind = mount_kind
         self.path = path
         self.fraction = fraction
         self.dec_positive_dir = dec_positive_dir
@@ -151,6 +174,8 @@ class GuideSocket:
                 if msg.get('cmd') == 'STATUS':
                     resp = {'ok': True, 'state': 'TRACKING', 'f1': send(ser, 'f1'),
                             'f2': send(ser, 'f2')}
+                    if self.pe_meta is not None:
+                        resp.update(self.pe_meta)
                     if self.gps_fix is not None:
                         fix_utc, fix_lat, fix_lon, fix_mono = self.gps_fix
                         resp.update(gps_utc=(fix_utc + timedelta(seconds=time.monotonic()-fix_mono)).isoformat(),
@@ -247,8 +272,8 @@ class GuideSocket:
         if axis == 'RA':
             send(ser, 'K1')
             self._wait_stopped(ser, send, stopped, 1)
-        send(ser, f'G{n}2{bit}')
-        send(ser, f'H{n}' + hex24(count))
+        for command in relative_goto_setup_commands(self.mount_kind, n, 2, bit, count):
+            send(ser, command)
         send(ser, f'J{n}')
         self._wait_stopped(ser, send, stopped, n, timeout=30.0 if arcsec == 180 else MANUAL_TIMEOUT)
         send(ser, f'K{n}')
@@ -301,8 +326,8 @@ class GuideSocket:
             try:
                 send(ser, 'G21' + str(bit))
                 send(ser, 'I2' + hex24(period))
-                send(ser, 'J2')
                 started = True
+                send(ser, 'J2')
                 time.sleep(ms / 1000.0)
             finally:
                 if started:

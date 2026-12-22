@@ -24,7 +24,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 from PIL import ImageDraw, Image, ImageFont
-from astroeq_camera_calibration_halfarcsec import run_calibration, CalibrationError
+from astroeq_camera_calibration_halfarcsec import run_calibration, CalibrationError, CalibrationCancelled
 from astroeq_pulse_autoguide import GuideSettings, choose_guide_pulse
 from astroeq_guide_socket import MIN_GUIDE_PULSE_MS
 from astroeq_guide_quality import GuideQuality
@@ -582,11 +582,17 @@ def stamp_back(canvas):
     return canvas
 
 
-def render_guide(ui, calibration, history, guiding):
+def render_guide(ui, calibration, history, guiding, *, ra_warning=False):
     im = Image.new('1', (128, 64), 0)
     d = ImageDraw.Draw(im)
     font = ImageFont.load_default()
     d.text((0, 0), 'GUIDE ON' if guiding else ('CAL OK / GUIDE OFF' if calibration else 'AUTO GUIDE: OFF'), font=font, fill=1)
+    if guiding and ra_warning:
+        label = 'RA WARN'
+        box = d.textbbox((0, 0), label, font=font)
+        left = 125 - box[2]
+        d.rectangle((left-2, 0, 127, 11), fill=1)
+        d.text((left, 1-box[1]), label, font=font, fill=0)
     d.rectangle((1, 12, 126, 41), outline=1)
     if calibration and history:
         # RA: 実線、DEC: 2点おきの点線。両軸の推定誤差を+-120角秒で縮尺固定。
@@ -629,15 +635,16 @@ def render_calibration(message):
         distance = f'{angle_text} / {target:.0f}'
     else:
         heading, distance = message, ''
-    for y, line in ((0, 'CALIBRATION'), (16, heading), (32, distance), (48, 'PRESS: BACK')):
+    action = 'PRESS: CANCEL' if isinstance(message, tuple) or message == 'MEASURING...' else 'PRESS: BACK'
+    for y, line in ((0, 'CALIBRATION'), (16, heading), (32, distance), (48, action)):
         d.text((1, y), line, font=font, fill=1)
     return im
 
 
 def render_for_screen(ui, camera, display, utc_now, mount_enabled=False,
-                      calibration=None, history=None, guiding=False, cal_message='', camera_settings=None):
+                      calibration=None, history=None, guiding=False, cal_message='', camera_settings=None, *, ra_warning=False):
     if ui.screen == SCREEN_GUIDE:
-        return render_guide(ui, calibration, history or (), guiding)
+        return render_guide(ui, calibration, history or (), guiding, ra_warning=ra_warning)
     if ui.screen == SCREEN_CAL:
         return render_calibration(cal_message)
     if ui.screen == SCREEN_RAW:
@@ -716,11 +723,16 @@ def parse_args():
     p.add_argument('--oled-interval', type=float, default=0.5)
     p.add_argument('--csv', default='solar_center_ui_log.csv')
     p.add_argument('--output', default='solar_center_ui_preview.png')
+    p.add_argument('--pec-mode', choices=('off', 'shadow', 'active'), default='off')
     return p.parse_args()
 
 
 def main():
     a = parse_args()
+    pe = mixer = guard = None
+    if a.solar_goto_remote and a.pec_mode == 'active':
+        from asag_ra_guard import RAGuard
+        guard = RAGuard()
     if not (1 <= a.frame_average <= 20 and 1 <= a.center_average <= 20):
         raise SystemExit('平均枚数は1～20で指定してください')
     if not (0 <= a.canny1 <= 255 and 0 <= a.canny2 <= 255):
@@ -733,6 +745,12 @@ def main():
         from astroeq_guide_socket import request, STATUS_TIMEOUT
         try:
             state = request({'cmd': 'STATUS'}, timeout=STATUS_TIMEOUT)
+            if a.pec_mode != 'off' and state.get('ra_worm_period_s') is not None:
+                from asag_pe_shadow import ShadowPE, PulseMixer
+                pe = ShadowPE(float(state['ra_worm_period_s']))
+                if a.pec_mode == 'active':
+                    mixer = PulseMixer(pe)
+                print(f"PEC {a.pec_mode} learning {pe.period:.3f}s; progressive validation each worm revolution", flush=True)
             if state.get('state') != 'TRACKING' or state.get('f1') != '111':
                 raise RuntimeError('太陽GoToの追尾が確認できません')
             if not all(k in state for k in ('gps_utc', 'gps_lat', 'gps_lon')):
@@ -818,6 +836,7 @@ def main():
             display.device.display(render_status('START_CAMERA'))
         if not a.no_encoder:
             encoder = UIEncoder()
+            print('CAL encoder cancellation ready', flush=True)
             print('エンコーダー: Linux rotary-encoder + python-evdev A=GPIO5 B=GPIO6 / SW=GPIO13', flush=True)
         if a.execute_mount:
             if a.test_tracking_led:
@@ -1110,9 +1129,16 @@ def main():
                         ui.screen = SCREEN_CAL
                     else:
                         try:
-                            calibration = run_calibration(mount, camera, report=report_cal,
-                                                          drift_enabled=a.cal_drift == 'on',
-                                                          progress=show_cal_progress)
+                            cancel_event = encoder.begin_calibration_cancel() if encoder is not None else None
+                            try:
+                                calibration = run_calibration(mount, camera, report=report_cal,
+                                                              drift_enabled=a.cal_drift == 'on',
+                                                              progress=show_cal_progress,
+                                                              cancel_event=cancel_event)
+                            finally:
+                                cancelled = encoder.end_calibration_cancel() if cancel_event is not None else False
+                            if cancelled:
+                                raise CalibrationCancelled('cancelled from encoder')
                             guiding = False  # CAL直後の旧測定位置ではガイドを開始しない
                             guide_pulse_count = 0
                             guide_pending_error = None
@@ -1125,6 +1151,13 @@ def main():
                             if a.enable_guide_after_cal:
                                 request_new_guide_reference('CAL完了後の初回GUIDE')
                             print('CAL成功 / GUIDE:', '基準点取得待ち' if guide_reference_pending else 'OFF (明示許可なし)', flush=True)
+                        except CalibrationCancelled:
+                            calibration = None
+                            guiding = guide_reference_pending = False
+                            guide_reference_points.clear()
+                            print('CAL cancelled by encoder / GUIDE OFF', flush=True)
+                            cal_message = 'CAL CANCELLED'
+                            ui.screen = SCREEN_CAL
                         except Exception as exc:
                             # CAL本体だけでなく、成功後の基準点要求などの失敗でも無効化する。
                             calibration = None
@@ -1158,6 +1191,12 @@ def main():
                                 guide_reference_pending = False
                                 guiding = True
                                 guide_epoch += 1
+                                if guard is not None:
+                                    guard.reset()
+                                if pe is not None:
+                                    pe.reset()
+                                if mixer is not None:
+                                    mixer.reset()
                                 guide_history.clear()
                                 guide_pulse_count = 0
                                 guide_pending_error = None
@@ -1193,12 +1232,47 @@ def main():
                     estimate = calibration.error_arcsec(point)
                     guide_history.append((float(estimate[0]), float(estimate[1])))
                     last_guide_sample = now_mono
+                    if pe is not None:
+                        if np.linalg.norm(calibration.reference - np.asarray(point)) <= a.guide_max_error_px:
+                            correction = calibration.inverse @ (calibration.reference - np.asarray(point))
+                            error_ms = float(correction[0]) * calibration.steps_pulse_ms
+                            old_stage = pe.stage
+                            pe.observe(now_mono, error_ms)
+                            if old_stage != pe.stage:
+                                print(f'PEC {a.pec_mode} stage={pe.stage}/3 gain={pe.stage_gain:.2f} validation={pe.validation}', flush=True)
+                            forecast = pe.forecast(now_mono, guide_settings.period_s)
+                            guide_quality.log('PEC_MODEL', point=point, target=calibration.reference, axis='RA',
+                                note=f'epoch={guide_epoch};mode={a.pec_mode};period_s={pe.period:.3f};'
+                                     f'stage={pe.stage};gain={pe.stage_gain:.2f};error_ms={error_ms:.2f};command_sum_ms={pe.applied_ms:.0f};'
+                                     f'forecast_ms={forecast};validation_rms_ms={pe.validation}')
                     # この段階では観測・グラフ記録のみ。手動相対GoToをGUIDE補正に流用しない。
                 # ガイド補正は明示許可かつCAL成功後だけ。通常は測定・グラフのみ。
                 # 画像上の基準はCAL後の最終中心。手動微動/再CALで失効させる。
                 if guiding and calibration is not None:
+                    if guard is not None and camera.n != guard.frame:
+                        state_change = None
+                        if camera.circle is None:
+                            guard.observe(camera.n, now_mono, float('nan'), float('nan'))
+                        else:
+                            guard_point = np.asarray(camera.circle[:2])
+                            ra_arcsec = float(calibration.error_arcsec(guard_point)[0])
+                            u_ra = float((calibration.inverse @ (calibration.reference - guard_point))[0])
+                            state_change = guard.observe(camera.n, now_mono, ra_arcsec,
+                                                         u_ra * calibration.steps_pulse_ms)
+                        if state_change:
+                            if mixer is not None:
+                                mixer.reset()
+                            guide_quality.log('RA_GUARD_' + state_change,
+                                point=camera.circle[:2], target=calibration.reference, axis='RA',
+                                note=f'ra_arcsec={guard.error_arcsec:+.2f};epoch={guide_epoch}')
+                            print(f'RA GUARD {state_change}: {guard.error_arcsec:+.2f} arcsec', flush=True)
+                            if state_change == 'WARN':
+                                print('GUIDE WARNING: RA did not improve after three recovery pulses; guiding continues', flush=True)
                     if camera.circle is not None:
-                        guide_last_seen = now_mono
+                        if guard is None:
+                            guide_last_seen = now_mono
+                        elif guard.last_valid is not None:
+                            guide_last_seen = guard.last_valid
                         guide_quality.observe(camera.circle[:2])
                         if guide_pending_error is not None:
                             present_error = float(np.linalg.norm(
@@ -1214,7 +1288,10 @@ def main():
                     if now_mono - guide_last_seen > 3.0:
                         guiding = False
                         print('!!! GUIDE停止: 円板検出が3秒以上途絶えました', flush=True)
-                    elif camera.circle is not None and guide_settings.ready(now_mono, guide_interval_anchor):
+                    elif (camera.circle is not None and (guard is None or guard.fresh(now_mono))
+                          and ((now_mono-guide_interval_anchor >= guard.RECOVERY_SLOT_S)
+                               if guard is not None and guard.active
+                               else guide_settings.ready(now_mono, guide_interval_anchor))):
                         try:
                             plan = choose_guide_pulse(
                                 calibration, camera.circle[:2],
@@ -1222,6 +1299,23 @@ def main():
                                 max_error_px=a.guide_max_error_px,
                                 max_pulse_ms=guide_settings.max_pulse_ms,
                                 min_pulse_ms=a.guide_min_pulse_ms)
+                            recovering = guard is not None and guard.active
+                            if recovering:
+                                if mixer is not None:
+                                    mixer.reset()
+                                plan = guard.plan(now_mono,
+                                    float(np.linalg.norm(calibration.reference - np.asarray(camera.circle[:2]))),
+                                    guide_settings.ra_max_ms, a.guide_min_pulse_ms)
+                                guide_interval_anchor = now_mono
+                            elif mixer is not None and pe.forecast(now_mono, guide_settings.period_s) is not None:
+                                base_plan = plan
+                                plan, consumed = mixer.mix(
+                                    now_mono, guide_settings.period_s, plan, guide_settings.ra_max_ms,
+                                    float(np.linalg.norm(calibration.reference - np.asarray(camera.circle[:2]))))
+                                # Anchor even an empty PEC slot; accumulation happens once per interval.
+                                guide_interval_anchor = now_mono
+                                if consumed:
+                                    guide_quality.log('PEC_APPLY_PLAN', axis='RA', note=f'ff_ms={consumed};base={base_plan};output={plan}')
                             if plan is not None:
                                 if a.guide_max_pulses > 0 and guide_pulse_count >= a.guide_max_pulses:
                                     guiding = False
@@ -1245,6 +1339,13 @@ def main():
                                         begin = time.monotonic()
                                         guide_interval_anchor = begin
                                         mount.pulse_guide(axis, direction, pulse_ms)
+                                        if pe is not None:
+                                            pe.applied(axis, direction, pulse_ms)
+                                        if recovering:
+                                            guard.sent()
+                                            guide_quality.log('RA_GUARD_PULSE', point=before, target=target,
+                                                axis=axis, direction=direction, pulse_ms=pulse_ms,
+                                                note=f'ra_arcsec={guard.error_arcsec:+.2f}')
                                         elapsed = time.monotonic() - begin
                                         guide_quality.sent(axis=axis, direction=direction,
                                             pulse_no=guide_pulse_count+1, pulse_ms=pulse_ms,
@@ -1262,7 +1363,8 @@ def main():
                 now_mono = time.monotonic()
                 if now_mono - last_oled >= a.oled_interval:
                     display._send_canvas(render_for_screen(ui, camera, display, now_utc, a.execute_mount,
-                                                          calibration, guide_history, guiding, cal_message, camera_settings),
+                                                          calibration, guide_history, guiding, cal_message, camera_settings,
+                                                          ra_warning=guard is not None and guard.warning),
                                          camera.raw, detection_method=camera.detection_method)
                     if startup_pending:
                         display.device.persist = False

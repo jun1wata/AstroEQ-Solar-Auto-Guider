@@ -14,7 +14,8 @@ LUMA_CORE_VERSION="2.4.2"
 LUMA_OLED_VERSION="3.16.0"
 
 SOURCE_FILES=(
-  astroeq_camera_calibration_halfarcsec.py astroeq_guide_quality.py
+  asag_pe_shadow.py asag_ra_guard.py
+  asag_gps_rotary.py astroeq_camera_calibration_halfarcsec.py astroeq_guide_quality.py
   astroeq_guide_socket.py astroeq_pulse_autoguide.py astroeq_remote_mount.py
   astroeq_startup_oled.py astroeq_sun_position.py
   astroeq_sun_tracking_generic_ch340.py astroeq_sun_tracking_guided.py
@@ -76,16 +77,13 @@ if [[ -n "${PLATFORM_MODEL:-}" && -n "$DETECTED_PLATFORM_MODEL" && \
   fail "installed platform ${PLATFORM_MODEL} does not match current hardware ${DETECTED_PLATFORM_MODEL}"
 fi
 
-if [[ $(dpkg --print-architecture 2>/dev/null || true) == arm64 ]]; then
-  pass "Debian architecture: arm64"
-else
-  fail "Debian architecture is not arm64"
-fi
-KERNEL_ARCH=$(uname -m)
-if [[ "$KERNEL_ARCH" == aarch64 || "$KERNEL_ARCH" == arm64 ]]; then
-  pass "kernel architecture: $KERNEL_ARCH"
-else
-  fail "kernel architecture is not ARM64: $KERNEL_ARCH"
+if [[ -n "$DETECTED_PLATFORM_MODEL" ]]; then
+  if ARCH_REPORT=$(/usr/bin/python3 -B "$INSTALL_SCRIPTS/config_txt_inspector.py" \
+      --check-architecture "$DETECTED_PLATFORM_MODEL" "$(dpkg --print-architecture)" "$(uname -m)" 2>&1); then
+    pass "$ARCH_REPORT"
+  else
+    fail "$ARCH_REPORT"
+  fi
 fi
 if [[ -r /etc/os-release ]]; then
   # shellcheck disable=SC1091
@@ -109,7 +107,7 @@ if [[ -f "$INSTALL_ROOT/share/source.sha256" ]]; then
   MANIFEST="$INSTALL_ROOT/share/source.sha256"
   if cmp -s <(cut -c 67- "$MANIFEST") <(printf '%s\n' "${SOURCE_FILES[@]}") && \
       (cd "$INSTALL_SRC" && sha256sum --strict -c "$MANIFEST" >/dev/null); then
-    pass "all 16 installed source checksums match"
+    pass "all installed source checksums match"
   else
     fail "installed source checksum mismatch"
   fi
@@ -237,12 +235,12 @@ if (( HARDWARE )); then
   )
   GPIO_ARGS=()
   case "$DETECTED_PLATFORM_MODEL" in
-    pi3) GPIO_ARGS+=(--require-bcm2835) ;;
+    pi2|pi3) GPIO_ARGS+=(--require-bcm2835) ;;
     pi5) GPIO_ARGS+=(--require-rp1) ;;
   esac
   if GPIO_CHECK=$(as_service_user "$VENV/bin/python" -B "$INSTALL_SCRIPTS/check_gpio.py" "${GPIO_ARGS[@]}" 2>&1); then
     pass "$GPIO_CHECK (as $TARGET_USER)"
-  elif [[ "$DETECTED_PLATFORM_MODEL" == pi3 || "$DETECTED_PLATFORM_MODEL" == pi5 ]]; then
+  elif [[ "$DETECTED_PLATFORM_MODEL" == pi2 || "$DETECTED_PLATFORM_MODEL" == pi3 || "$DETECTED_PLATFORM_MODEL" == pi5 ]]; then
     fail "$GPIO_CHECK (as $TARGET_USER)"
   else
     warn "$GPIO_CHECK (as $TARGET_USER)"

@@ -13,13 +13,17 @@ OpenAstro不使用 / USB直接通信
 """
 
 import argparse
+from dataclasses import dataclass
 from pathlib import Path
+import json
 import re
+import subprocess
+import sys
 import time
 import serial
 from astroeq_guide_socket import (GuideSocket, MountSafetyFault, MotorCommandUncertain,
                                  ReadRetriesExhausted, READ_ATTEMPTS, READ_RETRY_DELAY,
-                                 SERIAL_IO_TIMEOUT)
+                                 SERIAL_IO_TIMEOUT, relative_goto_setup_commands)
 from serial.tools import list_ports
 
 from astroeq_sun_position import (
@@ -31,13 +35,95 @@ from astroeq_sun_position import (
 BAUD = 9600
 TIMEOUT = 1800
 
-# 読み取り応答を確認済みのUSB候補（Arduino Mega / CH340）。
-# VID/PIDはAstroEQの証明ではないため、接続後にプロトコルを検証する。
-ASTROEQ_USB_IDS = {(0x2341, 0x0042), (0x1A86, 0x7523)}
+# VID/PID selects adapters only, never the attached mount.
+MOUNT_USB_IDS = {(0x2341, 0x0042), (0x1A86, 0x7523), (0x0403, 0x6001)}
+# AstroEQ encodes firmware as a little-endian number, unlike Sky-Watcher.
+ASTROEQ_FIRMWARE = {"340300": "AstroEQ V8.20", "3D0300": "AstroEQ V8.29"}
+VALIDATED_SKYWATCHER_PAIR = ("0324A5", "0324A5")
+# Display labels only (INDI SkywatcherAPI::MountType). Never gate motion by name.
+SKYWATCHER_MODEL_NAMES = {
+    0x00: "EQ6", 0x01: "HEQ5", 0x02: "EQ5", 0x03: "EQ3", 0x04: "EQ8",
+    0x05: "AZ-EQ6", 0x06: "AZ-EQ5", 0x20: "EQ8-R Pro", 0x22: "AZ-EQ6 Pro",
+    0x31: "EQ5 Pro", 0x44: "Wave 100i", 0x45: "Wave 150i", 0xA5: "AZ-GTi",
+}
+
+
+def skywatcher_display_info(mount):
+    major_ra, minor_ra, code = bytes.fromhex(mount.firmware)
+    major_dec, minor_dec, _ = bytes.fromhex(mount.firmware_dec)
+    return {
+        'kind': 'skywatcher',
+        'name': SKYWATCHER_MODEL_NAMES.get(code, 'Unknown'),
+        'code': f'{code:02X}',
+        'ra': f'V{major_ra}.{minor_ra:02d}',
+        'dec': f'V{major_dec}.{minor_dec:02d}',
+    }
+
+
+def mount_display_info(mount):
+    if mount.kind == 'skywatcher':
+        return skywatcher_display_info(mount)
+    ver = int.from_bytes(bytes.fromhex(mount.firmware), 'little')
+    return {
+        'kind': 'astroeq',
+        'fw': f'V{ver // 100}.{ver % 100:02d}',
+        'ra_steps': mount.cpr[0] / (360 * 3600),
+        'dec_steps': mount.cpr[1] / (360 * 3600),
+    }
+
+
+def classify_mount_protocol(ra, dec):
+    if ra == dec and ra in ASTROEQ_FIRMWARE:
+        return ("astroeq", ASTROEQ_FIRMWARE[ra])
+    if not all(re.fullmatch(r"[0-9A-F]{6}", v) for v in (ra, dec)):
+        raise RuntimeError(f"Invalid motor board response: RA={ra} DEC={dec}")
+    maj1, ver1, code1 = bytes.fromhex(ra)
+    maj2, ver2, code2 = bytes.fromhex(dec)
+    # Same type code, not necessarily the same firmware revision on both axes.
+    if (code1 != code2 or code1 == 0xFF
+            or not all(1 <= m <= 0x1F for m in (maj1, maj2))
+            or not all(v <= 99 for v in (ver1, ver2))):
+        raise RuntimeError(f"Unrecognized motor protocol: RA={ra} DEC={dec}")
+    # AZ-only pointings are not interchangeable with RA/DEC. Mixed-mode units
+    # outside those families still require physical EQ/Home confirmation.
+    if 0x80 <= code1 <= 0xA0:
+        raise MountReadOnly(f"Sky-Watcher {code1:02X}: Alt-Az not supported")
+    return ("skywatcher", f"Sky-Watcher motor protocol {code1:02X} (RA {maj1}.{ver1:02d}, DEC {maj2}.{ver2:02d})")
+
+
+@dataclass(frozen=True)
+class MountInfo:
+    firmware: str
+    label: str
+    cpr: tuple[int, int]
+    timer_hz: tuple[int, int]
+
+    firmware_dec: str
+    kind: str
+
+    @property
+    def motion_supported(self):
+        return self.kind == "skywatcher" or self.firmware == "340300"
+
+    @property
+    def needs_extra_read_checks(self):
+        return self.kind == "skywatcher" and (
+            self.firmware, self.firmware_dec) != VALIDATED_SKYWATCHER_PAIR
+
+    def with_mount_directions(self, args):
+        """Keep AstroEQ and Sky-Watcher mappings separate."""
+        values = vars(args).copy()
+        if self.kind == "skywatcher":
+            values.update(ra_west_dir=0, dec_south_dir=0)
+        return argparse.Namespace(**values)
+
+
+class MountReadOnly(RuntimeError):
+    """Identified controller, but movement is not enabled in this preview."""
 
 
 def find_astroeq_port(override=None):
-    """USB順序に依存せず、AstroEQ候補を1台だけ選ぶ。"""
+    """USB順序に依存せず、赤道儀候補を1台だけ選ぶ。"""
     devices = list(list_ports.comports())
     if override:
         # 明示指定は接続中のシリアルポートに一致する場合だけ許可。
@@ -51,44 +137,49 @@ def find_astroeq_port(override=None):
         if (p.vid, p.pid) == (0x1546, 0x01A7):
             raise RuntimeError("GPS受信機をAstroEQとして指定できません")
     else:
-        matches = [p for p in devices if (p.vid, p.pid) in ASTROEQ_USB_IDS]
+        matches = [p for p in devices if (p.vid, p.pid) in MOUNT_USB_IDS]
         if len(matches) != 1:
             raise RuntimeError(
-                f"AstroEQ候補が{len(matches)}台です（1台必要）。"
+                f"赤道儀候補が{len(matches)}台です（1台必要）。"
                 " USB識別子が異なる個体は --astroeq-port で指定してください"
             )
         p = matches[0]
-    print(f"AstroEQ候補: {p.device} VID:PID={p.vid:04X}:{p.pid:04X} "
+    print(f"赤道儀候補: {p.device} VID:PID={p.vid:04X}:{p.pid:04X} "
           f"SER={p.serial_number or 'なし'}", flush=True)
     # 現在の実デバイス名を使う。毎回検出するためttyACM番号の変化にも対応。
     return p.device
 
 
-def read_controller_params(ser):
-    """駆動前にAstroEQ応答とCPRを検証する。0や巨大値を拒否。"""
-    fw_ra, fw_dec = read24(ser, "e1"), read24(ser, "e2")
-    ra_cpr, dec_cpr = read24(ser, "a1"), read24(ser, "a2")
-    if fw_ra == 0 or fw_dec == 0:
-        raise RuntimeError("AstroEQファームウェア識別に失敗")
-    timer_ra, timer_dec = read24(ser, "b1"), read24(ser, "b2")
-    for label, val in (("RA CPR", ra_cpr), ("DEC CPR", dec_cpr)):
-        if not 1000 <= val <= 0xFFFFFF:
-            raise RuntimeError(f"{label}が不正: {val}")
-    if not 1 <= timer_ra <= 0xFFFFFF or not 1 <= timer_dec <= 0xFFFFFF:
-        raise RuntimeError("タイマー情報が不正")
-    print(f"Controller FW: RA={fw_ra:06X} DEC={fw_dec:06X}", flush=True)
-    print(f"RA CPR={ra_cpr} DEC CPR={dec_cpr} "
-          f"RA timer={timer_ra} DEC timer={timer_dec}", flush=True)
-    return ra_cpr, dec_cpr
+def read_mount_info(ser):
+    """Probe both axes before any movement; parameters come only from the mount."""
+    fw_ra, fw_dec = send(ser, "e1").upper(), send(ser, "e2").upper()
+    kind, label = classify_mount_protocol(fw_ra, fw_dec)
+    cpr = read24(ser, "a1"), read24(ser, "a2")
+    timer_hz = read24(ser, "b1"), read24(ser, "b2")
+    if not all(1000 <= v <= 0xFFFFFF for v in cpr):
+        raise RuntimeError(f"CPRが不正: RA={cpr[0]} DEC={cpr[1]}")
+    if not all(1 <= v <= 0xFFFFFF for v in timer_hz):
+        raise RuntimeError(f"タイマー情報が不正: RA={timer_hz[0]} DEC={timer_hz[1]}")
+    print(f"Mount: {label} (e1={fw_ra}, e2={fw_dec})", flush=True)
+    print(f"RA CPR={cpr[0]} DEC CPR={cpr[1]} "
+          f"RA timer={timer_hz[0]} DEC timer={timer_hz[1]}", flush=True)
+    result = MountInfo(fw_ra, label, cpr, timer_hz, fw_dec, kind)
+    if result.needs_extra_read_checks:
+        for axis in (1, 2):
+            send(ser, f"f{axis}")       # Verify a three-digit status response.
+            read24(ser, f"j{axis}")    # Also require a readable position on both axes.
+    return result
 
 
-def open_startup_controller(port):
-    """所有プロセス内の起動確認。ファームウェア・CPR・タイマーだけを読む。"""
+def open_startup_controller(port, *, require_motion=True):
+    """Open in the sole serial owner; close on any probe failure."""
     ser = serial.Serial(port, BAUD, timeout=SERIAL_IO_TIMEOUT, write_timeout=SERIAL_IO_TIMEOUT)
     try:
-        time.sleep(2)  # USBオープン後のコントローラー初期化待ち（従来と同じ）。
-        ra_cpr, dec_cpr = read_controller_params(ser)
-        return ser, ra_cpr, dec_cpr
+        time.sleep(2)  # USBオープン後のコントローラー初期化待ち。
+        info = read_mount_info(ser)
+        if require_motion and not info.motion_supported:
+            raise MountReadOnly(f"{info.label}: 読み取り専用（駆動は未対応）")
+        return ser, info
     except BaseException:
         ser.close()
         raise
@@ -98,16 +189,18 @@ def check_startup_controller(override):
     try:
         port = find_astroeq_port(override)
     except (OSError, RuntimeError) as exc:
-        print(f'AstroEQ起動確認: {exc}', flush=True)
-        return None, 'ASTRO_MISSING'
-    # 起動待機中だけ定期確認する。同じUSBパスでも無応答へ変わる場合を検出する。
+        print(f'赤道儀起動確認: {exc}', flush=True)
+        return None, 'ASTRO_MISSING', None
     try:
-        controller, _, _ = open_startup_controller(port)
+        controller, info = open_startup_controller(port)
         controller.close()
+    except MountReadOnly as exc:
+        print(f'赤道儀起動確認: {exc}', flush=True)
+        return None, 'ASTRO_READ_ONLY', None
     except (OSError, RuntimeError) as exc:
-        print(f'AstroEQ起動確認: {exc}', flush=True)
-        return None, 'ASTRO_NO_RESPONSE'
-    return port, 'READY'
+        print(f'赤道儀起動確認: {exc}', flush=True)
+        return None, 'ASTRO_NO_RESPONSE', None
+    return port, 'READY', info
 
 
 def startup_ready_mode(astro_mode, camera_present):
@@ -131,7 +224,7 @@ def hex24(value):
 
 
 READ_FORMATS = {f'{prefix}{axis}': re.compile(r'[0-9A-Fa-f]{3}' if prefix == 'f' else r'[0-9A-Fa-f]{6}')
-                for prefix in 'fjeab'
+                for prefix in 'fjeabs'
                 for axis in (1, 2)}
 
 
@@ -158,7 +251,9 @@ def send(ser, cmd):
     pattern = READ_FORMATS.get(cmd)
     if pattern is None:
         try:
-            return _send_once(ser, cmd)
+            if _send_once(ser, cmd) != "":
+                raise ValueError("unexpected acknowledgement payload")
+            return ""
         except (OSError, ValueError) as exc:
             # 応答が失われても命令は到達している可能性がある。送信側で再実行しない。
             raise MotorCommandUncertain(cmd, exc) from exc
@@ -202,11 +297,11 @@ def status_stopped(value):
     )
 
 
-def prepare_axis(ser, axis):
+def prepare_axis(ser, axis, *, mount_kind="astroeq"):
     """必要に応じて軸を初期化する。"""
     status = send(ser, f"f{axis}")
 
-    if status == "100":
+    if status == "100" or (mount_kind in ("skywatcher", "az_gti") and status == "000"):
         send(ser, f"F{axis}")
         status = send(ser, f"f{axis}")
 
@@ -238,7 +333,7 @@ def stop_both(ser, *, uncertain_stop=None):
 
 
 
-def fine_goto_axis(ser, axis, before, target_delta, ra_cpr, dec_cpr):
+def fine_goto_axis(ser, axis, before, target_delta, ra_cpr, dec_cpr, *, mount_kind="astroeq"):
     """
     高速GoTo後の残量を低速GoToで補正する。
 
@@ -282,8 +377,8 @@ def fine_goto_axis(ser, axis, before, target_delta, ra_cpr, dec_cpr):
         direction = 0 if remaining > 0 else 1
 
         # 低速GoToモードへ切り替える。
-        send(ser, f"G{axis}2{direction}")
-        send(ser, f"H{axis}" + hex24(abs(remaining)))
+        for command in relative_goto_setup_commands(mount_kind, axis, 2, direction, abs(remaining)):
+            send(ser, command)
         send(ser, f"J{axis}")
 
         start = time.monotonic()
@@ -331,7 +426,19 @@ def wait_axes_stopped(ser, timeout=15):
     raise TimeoutError(f"両軸の停止確認失敗: RA={s1} DEC={s2}")
 
 
-def goto_home(ser, home_ra, home_dec, ra_cpr, dec_cpr):
+def start_relative_goto(ser, moves, *, mount_kind):
+    """Stage all requested axes before issuing any J, without replay."""
+    # Build sequences first so an invalid second axis cannot leave the first staged.
+    plan = [(axis, relative_goto_setup_commands(mount_kind, axis, 0, direction, count))
+            for axis, count, direction in moves if count]
+    for _, setup in plan:
+        for command in setup:
+            send(ser, command)
+    for axis, _ in plan:
+        send(ser, f"J{axis}")
+
+
+def goto_home(ser, home_ra, home_dec, ra_cpr, dec_cpr, *, mount_kind="astroeq"):
     """現在のカウンター位置から、起動時に記録したホームへ復帰する。"""
     # 停止が確認できない限り次のGoToは発行しない。
     wait_axes_stopped(ser)
@@ -345,21 +452,11 @@ def goto_home(ser, home_ra, home_dec, ra_cpr, dec_cpr):
     print(f"現在値 RA={now_ra} DEC={now_dec}", flush=True)
     print(f"復帰量 RA={target_ra:+d} DEC={target_dec:+d}", flush=True)
 
-    # 24bit符号付き差で一意に表せない移動は許可しない。
-    # 低速補正関数と同じカウンター差表現を使う。
-    for axis, move in ((1, target_ra), (2, target_dec)):
-        if abs(move) >= 0x800000:
-            raise RuntimeError(f"軸{axis} ホーム復帰量が範囲外")
-        if abs(move) > 10:
-            direction = 0 if move > 0 else 1
-            send(ser, f"G{axis}0{direction}")
-            send(ser, f"H{axis}" + hex24(abs(move)))
-
-    # 両軸を高速GoTo。未移動軸には開始指令を送らない。
-    if abs(target_ra) > 10:
-        send(ser, "J1")
-    if abs(target_dec) > 10:
-        send(ser, "J2")
+    if any(abs(move) >= 0x800000 for move in (target_ra, target_dec)):
+        raise RuntimeError("ホーム復帰量が24bit安全範囲外")
+    moves = [(axis, abs(move), 0 if move > 0 else 1)
+             for axis, move in ((1, target_ra), (2, target_dec)) if abs(move) > 10]
+    start_relative_goto(ser, moves, mount_kind=mount_kind)
 
     start = time.monotonic()
     last_report = -5.0
@@ -377,9 +474,9 @@ def goto_home(ser, home_ra, home_dec, ra_cpr, dec_cpr):
 
     # 高速GoTo終了の位置残差を、検証済みの低速GoToで補正する。
     if abs(target_ra) > 10:
-        fine_goto_axis(ser, 1, now_ra, target_ra, ra_cpr, dec_cpr)
+        fine_goto_axis(ser, 1, now_ra, target_ra, ra_cpr, dec_cpr, mount_kind=mount_kind)
     if abs(target_dec) > 10:
-        fine_goto_axis(ser, 2, now_dec, target_dec, ra_cpr, dec_cpr)
+        fine_goto_axis(ser, 2, now_dec, target_dec, ra_cpr, dec_cpr, mount_kind=mount_kind)
 
     # 追尾が止まっていても、カウンターを最終確認する。
     wait_axes_stopped(ser)
@@ -395,7 +492,7 @@ class SunBelowHorizon(RuntimeError):
     pass
 
 
-def calculate_target(args, ra_cpr, dec_cpr, *, gps_fix=None):
+def calculate_target(args, ra_cpr, dec_cpr, *, gps_fix=None, mount_kind="astroeq"):
     """SW1押下時のGPS測位値を使用し、従来のGoTo計算を実行する。"""
     # GPSから現在の時刻と観測地を取得する。
     utc, lat, lon = get_gps() if gps_fix is None else gps_fix
@@ -472,9 +569,10 @@ def calculate_target(args, ra_cpr, dec_cpr, *, gps_fix=None):
     )
 
     print("導入経路:", pier_mode)
-    print("\n===== AstroEQコマンド =====")
-    print(f"RA : G10{ra_dir} H1{hex24(ra_steps)} J1")
-    print(f"DEC: G20{dec_dir} H2{hex24(dec_steps)} J2")
+    print("\n===== 赤道儀GoToコマンド =====")
+    for axis, label, count, direction in ((1, "RA", ra_steps, ra_dir), (2, "DEC", dec_steps, dec_dir)):
+        commands = (*relative_goto_setup_commands(mount_kind, axis, 0, direction, count), f"J{axis}") if count else ()
+        print(f"{label}: {' '.join(commands) if commands else '移動なし'}")
 
     if not args.execute:
         print("\n計算・コマンド生成のみ。駆動なし。")
@@ -494,8 +592,43 @@ def sun_above_horizon(utc, lat, lon):
     return altitude
 
 
+def wait_for_rotary_confirmation(show_fix):
+    """A separate process owns GPIO13; closing it cannot reset our LEDs."""
+    worker_path = Path(__file__).with_name('asag_gps_rotary.py')
+    with subprocess.Popen([sys.executable, '-u', str(worker_path)],
+                          stdout=subprocess.PIPE, text=True) as worker:
+        try:
+            if worker.stdout.readline().strip() != 'ROTARY_READY':
+                raise RuntimeError('GPS rotary worker failed to acquire GPIO13')
+            show_fix()
+            if worker.stdout.readline().strip() != 'ROTARY_CONFIRMED' or worker.wait() != 0:
+                raise RuntimeError('GPS rotary worker did not confirm')
+        finally:
+            if worker.poll() is None:
+                worker.terminate()
+                try:
+                    worker.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    worker.kill()
+                    worker.wait()
+
+
+def read_pe_metadata(ser, info):
+    from asag_pe_shadow import worm_parameters
+    if info.kind != "astroeq":
+        return None
+    try:
+        data = worm_parameters(info.cpr[0], read24(ser, "s1"))
+    except (OSError, RuntimeError, ValueError) as exc:
+        print(f"PEC unavailable: {exc}", flush=True)
+        return None
+    print(f"PEC mount data: {data}", flush=True)
+    return data
+
+
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument('--pec-read', action='store_true')
     parser.add_argument("--execute", action="store_true")
     parser.add_argument(
         "--allow-below-horizon", action="store_true",
@@ -510,13 +643,11 @@ def main():
     parser.add_argument("--ra-west-dir", type=int, choices=(0, 1))
     parser.add_argument("--dec-south-dir", type=int, choices=(0, 1))
     parser.add_argument("--guide-bridge", action="store_true", help="追尾時のみローカルガイド要求を受信")
+    parser.add_argument("--confirm-gps", action="store_true", help="Show GPS data and wait for rotary SW at startup")
     parser.add_argument("--guide-fraction", type=float, default=0.95)
     args = parser.parse_args()
     if not 0.25 <= args.guide_fraction <= 0.95:
         parser.error("guide-fraction 0.25～0.95")
-
-    # GPIO入力を初期化。SW1はGND接続、内部プルアップを利用する。
-    from gpiozero import LED, Button
 
     if args.execute and (args.ra_west_dir is None or args.dec_south_dir is None):
         parser.error("--executeには両軸の方向指定が必要です")
@@ -525,18 +656,23 @@ def main():
         # 計算モードもUSB実機のCPRを使う。読み取りのみ（USBオープンで
         # Arduinoはリセットされ得る）。実行中の赤道儀には接続しない。
         port = find_astroeq_port(args.astroeq_port)
-        with serial.Serial(port, BAUD, timeout=SERIAL_IO_TIMEOUT, write_timeout=SERIAL_IO_TIMEOUT) as ser:
-            time.sleep(2)
-            ra_cpr, dec_cpr = read_controller_params(ser)
-        if not args.inspect_controller:
-            calculate_target(args, ra_cpr, dec_cpr)
+        controller, info = open_startup_controller(port, require_motion=not args.inspect_controller)
+        with controller:
+            if args.pec_read:
+                read_pe_metadata(controller, info)
+            if not args.inspect_controller:
+                calculate_target(info.with_mount_directions(args), *info.cpr, mount_kind=info.kind)
         return
+
+    from gpiozero import LED, Button
 
     with LED(21) as led1, Button(22, pull_up=True, bounce_time=0.05) as sw1:
         led1.off()
         print("GPS・太陽高度・AstroEQ・カメラ確認中。全条件成立時にLED1を点灯します", flush=True)
         print("望遠鏡NCP方向・ウエイト軸鉛直下にセットしてください", flush=True)
         startup_mode = None
+        gps_confirmed = not args.confirm_gps
+        confirmed_mount = None  # Keep across successful HOME cycles; re-probe before READY.
 
         def startup_status(mode):
             nonlocal startup_mode
@@ -578,7 +714,24 @@ def main():
                     # GPSフィックスの有無を更新し、太陽の地平線上/下を判定。
                     # get_gps() が測位待ちになる間はSW1は処理されない。
                     try:
-                        utc, lat, lon = get_gps(timeout=4.0, report_status=gps_startup_status)
+                        fix = get_gps(timeout=4.0, report_status=gps_startup_status,
+                                      include_altitude=not gps_confirmed)
+                        utc, lat, lon = fix[:3]
+                        if not gps_confirmed:
+                            def show_fix():
+                                print('GPS_STARTUP_FIX=' + json.dumps({
+                                    'lat': lat, 'lon': lon, 'alt_m': fix[3],
+                                    'utc': utc.isoformat(),
+                                    'local': utc.astimezone().isoformat(),
+                                }, allow_nan=False), flush=True)
+                                startup_status('GPS_CONFIRM')
+
+                            wait_for_rotary_confirmation(show_fix)
+                            gps_confirmed = True
+                            sw1_armed = False
+                            startup_status('PLEASE_WAIT')
+                            print('GPS confirmed by rotary; refreshing GPS before GoTo standby', flush=True)
+                            continue
                         if last_gps_fix is None:
                             print(f'GPS測位完了: UTC={utc.isoformat()} lat={lat:.6f} lon={lon:.6f}', flush=True)
                         last_gps_fix = (utc, lat, lon, time.monotonic())
@@ -598,18 +751,39 @@ def main():
                             startup_status('GPS_WAIT')
                         print(f"GPS/高度更新失敗: {exc}", flush=True)
 
-                    if not permitted:
+                    if last_gps_fix is None:
                         next_astro_check = 0.0
                     next_check = time.monotonic() + (15.0 if last_gps_fix is not None else 2.0)
 
-                if permitted:
+                if last_gps_fix is not None:
                     if time.monotonic() >= next_astro_check:
                         if not startup_camera_present() and startup_mode == 'READY':
                             startup_status('CAMERA_MISSING')
-                        verified_port, astro_mode = check_startup_controller(args.astroeq_port)
+                        verified_port, astro_mode, probed_info = check_startup_controller(args.astroeq_port)
+                        if probed_info is None:
+                            confirmed_mount = None
+                        elif confirmed_mount != (verified_port, probed_info):
+                            try:
+                                def show_mount():
+                                    print('STARTUP_MOUNT_INFO=' + json.dumps(mount_display_info(probed_info)),
+                                          flush=True)
+                                    startup_status('MOUNT_CONFIRM')
+
+                                wait_for_rotary_confirmation(show_mount)
+                            except (OSError, RuntimeError) as exc:
+                                print(f'EQ confirmation unavailable: {exc}', flush=True)
+                                verified_port, astro_mode = None, 'ASTRO_NO_RESPONSE'
+                                confirmed_mount = None
+                            else:
+                                confirmed_mount = (verified_port, probed_info)
+                                sw1_armed = False
+                                next_check = next_astro_check = 0.0
+                                startup_status('PLEASE_WAIT')
+                                continue  # Recheck GPS, the port and the controller before READY.
                         next_astro_check = time.monotonic() + (15.0 if verified_port else 2.0)
                     # 同じ反復で再確認する場合は古いAstroEQ結果からREADYを出さない。
-                    startup_status(startup_ready_mode(astro_mode, startup_camera_present()))
+                    startup_status(startup_ready_mode(astro_mode, startup_camera_present())
+                                   if permitted else "SUN_LOW")
 
                 if not was_ready and sw1.is_pressed:
                     sw1_armed = False  # 確認中に押されたままのSW1を復旧時に受け付けない。
@@ -623,7 +797,18 @@ def main():
                         # 準備中の押下を予約しない。SW1時に接続を開き直せなければ、復旧後も再押下が必要。
                         startup_status('PLEASE_WAIT')
                         try:
-                            controller, ra_cpr, dec_cpr = open_startup_controller(verified_port)
+                            controller, mount_info = open_startup_controller(verified_port)
+                            if confirmed_mount != (verified_port, mount_info):
+                                controller.close()
+                                raise RuntimeError("Mount connection changed; confirm the mount again")
+                            ra_cpr, dec_cpr = mount_info.cpr
+                        except MountReadOnly as exc:
+                            print(f'SW1無効: {exc}', flush=True)
+                            startup_status('ASTRO_READ_ONLY')
+                            astro_mode = 'ASTRO_READ_ONLY'
+                            verified_port = None
+                            next_astro_check = time.monotonic() + 2.0
+                            sw1_armed = False
                         except (OSError, RuntimeError) as exc:
                             print(f'SW1起動時のAstroEQ接続失敗: {exc}', flush=True)
                             startup_status('ASTRO_NO_RESPONSE')
@@ -645,8 +830,12 @@ def main():
             with controller as ser:
                 # 移動指令前にファームウェア応答・CPR等を確認する。
                 # 停止を確認してからGPSを再取得し、実機CPRで目標計算。
-                prepare_axis(ser, 1)
-                prepare_axis(ser, 2)
+                mount_kind = mount_info.kind
+                pe_meta = read_pe_metadata(ser, mount_info) if args.pec_read else None
+                mount_args = mount_info.with_mount_directions(args)
+                print(f'軸方向: RA西={mount_args.ra_west_dir} DEC南={mount_args.dec_south_dir}', flush=True)
+                prepare_axis(ser, 1, mount_kind=mount_kind)
+                prepare_axis(ser, 2, mount_kind=mount_kind)
                 try:
                     fix = get_gps(timeout=4.0, report_status=gps_startup_status)
                 except (OSError, RuntimeError, LookupError) as exc:
@@ -657,7 +846,7 @@ def main():
                     continue  # 駆動指令前に接続を閉じ、復旧後も新しいSW1押下を待つ。
                 try:
                     ra_steps, dec_steps, ra_dir, dec_dir = calculate_target(
-                        args, ra_cpr, dec_cpr, gps_fix=fix
+                        mount_args, ra_cpr, dec_cpr, gps_fix=fix, mount_kind=mount_kind
                     )
                 except SunBelowHorizon as exc:
                     led1.off()
@@ -680,18 +869,8 @@ def main():
 
                 try:
                     motion_requested = True  # 駆動設定指令から先は異常時に停止を確認する。
-                    if ra_steps:
-                        send(ser, f"G10{ra_dir}")
-                        send(ser, "H1" + hex24(ra_steps))
-
-                    if dec_steps:
-                        send(ser, f"G20{dec_dir}")
-                        send(ser, "H2" + hex24(dec_steps))
-
-                    if ra_steps:
-                        send(ser, "J1")
-                    if dec_steps:
-                        send(ser, "J2")
+                    start_relative_goto(ser, ((1, ra_steps, ra_dir), (2, dec_steps, dec_dir)),
+                                        mount_kind=mount_kind)
 
                     print("太陽GoTo開始", flush=True)
                     start = time.monotonic()
@@ -737,10 +916,10 @@ def main():
                     expected2 = dec_steps * (1 if dec_dir == 0 else -1)
 
                     if ra_steps:
-                        fine_goto_axis(ser, 1, before1, expected1, ra_cpr, dec_cpr)
+                        fine_goto_axis(ser, 1, before1, expected1, ra_cpr, dec_cpr, mount_kind=mount_kind)
 
                     if dec_steps:
-                        fine_goto_axis(ser, 2, before2, expected2, ra_cpr, dec_cpr)
+                        fine_goto_axis(ser, 2, before2, expected2, ra_cpr, dec_cpr, mount_kind=mount_kind)
 
                     after1 = read24(ser, "j1")
                     after2 = read24(ser, "j2")
@@ -852,10 +1031,10 @@ def main():
                         # 追尾状態を継続監視する。
                         if args.guide_bridge:
                             guide_bridge = GuideSocket(fraction=args.guide_fraction,
-                                                      dec_positive_dir=args.dec_south_dir,
-                                                      ra_positive_dir=args.ra_west_dir,
+                                                      dec_positive_dir=mount_args.dec_south_dir,
+                                                      ra_positive_dir=mount_args.ra_west_dir,
                                                       manual_arcsec=4.0,
-                                                      gps_fix=last_gps_fix)
+                                                      gps_fix=last_gps_fix, mount_kind=mount_kind, pe_meta=pe_meta)
                             print('GUIDE BRIDGE READY: solar GoTo owns the serial port', flush=True)
                         start_track = time.monotonic()
 
@@ -923,7 +1102,7 @@ def main():
                         if not stop_both(ser):
                             motion_requested = False  # 確認不能な停止をfinallyから重ねて送らない。
                             raise MountSafetyFault('停止を確認できないためHOMEを中止')
-                        goto_home(ser, before1, before2, ra_cpr, dec_cpr)
+                        goto_home(ser, before1, before2, ra_cpr, dec_cpr, mount_kind=mount_kind)
 
                     # 既存の外側finallyでも両軸の停止指令を送信する。
 

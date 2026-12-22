@@ -30,18 +30,21 @@ ALL_MANAGED_SETTINGS = (
 MODEL_REQUIRED_SETTINGS = {
     "pi02": ALL_MANAGED_SETTINGS,
     # These boards have dedicated USB host ports.
+    "pi2": COMMON_REQUIRED_SETTINGS,
     "pi3": COMMON_REQUIRED_SETTINGS,
     "pi4": COMMON_REQUIRED_SETTINGS,
     "pi5": COMMON_REQUIRED_SETTINGS,
 }
 MODEL_FILTERS = {
     "pi02": {"pi0", "pi0w", "pi02"},
+    "pi2": {"pi2"},
     "pi3": {"pi3"},
     "pi4": {"pi4"},
     "pi5": {"pi5"},
 }
 MODEL_NAMES = {
     "pi02": r"Raspberry Pi Zero 2 W",
+    "pi2": r"Raspberry Pi 2 Model B",
     "pi3": r"Raspberry Pi 3 Model B(?: Plus)?",
     "pi4": r"Raspberry Pi 4 Model B",
     "pi5": r"Raspberry Pi 5(?: Model B)?",
@@ -63,6 +66,17 @@ def identify_model(name: str) -> str:
         if re.fullmatch(pattern + r"(?: Rev [0-9]+(?:\.[0-9]+)*)?", name.strip()):
             return model
     raise InspectionError(f"unsupported Raspberry Pi model: {name}")
+
+
+def check_architecture(model: str, debian_arch: str, kernel_arch: str) -> str:
+    if model not in MODEL_NAMES:
+        raise InspectionError(f"unsupported model key: {model}")
+    if model == "pi2":
+        if debian_arch != "armhf" or kernel_arch != "armv7l":
+            raise InspectionError(f"Pi 2 requires armhf/armv7l; found {debian_arch}/{kernel_arch}")
+    elif debian_arch != "arm64" or kernel_arch not in {"aarch64", "arm64"}:
+        raise InspectionError(f"{model} requires arm64/aarch64; found {debian_arch}/{kernel_arch}")
+    return f"{model}: Debian {debian_arch}, kernel {kernel_arch}"
 
 
 def model_filters(model: str, device_tree_model: str | None = None) -> set[str]:
@@ -313,6 +327,7 @@ def build_parser() -> argparse.ArgumentParser:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--config", type=Path)
     mode.add_argument("--identify-model", metavar="DEVICE_TREE_MODEL")
+    mode.add_argument("--check-architecture", nargs=3, metavar=("MODEL", "DEBIAN_ARCH", "KERNEL_ARCH"))
     parser.add_argument(
         "--model",
         choices=tuple(MODEL_REQUIRED_SETTINGS),
@@ -331,6 +346,9 @@ def main() -> int:
     try:
         if args.identify_model is not None:
             print(identify_model(args.identify_model))
+            return 0
+        if args.check_architecture is not None:
+            print(check_architecture(*args.check_architecture))
             return 0
         result = ConfigInspector(
             args.config,

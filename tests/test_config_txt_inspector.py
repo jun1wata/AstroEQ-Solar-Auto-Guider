@@ -181,6 +181,35 @@ class ConfigInspectorTests(unittest.TestCase):
                 )
                 self.assertEqual(result.stdout.strip(), expected)
 
+    def test_pi2_model_and_boot_filter(self):
+        from config_txt_inspector import identify_model
+        self.assertEqual(identify_model("Raspberry Pi 2 Model B Rev 1.1"), "pi2")
+        result, _ = self.inspect(
+            "[pi2]\n" + "\n".join(COMMON_REQUIRED_SETTINGS) + "\n[pi02]\ndtoverlay=dwc2,dr_mode=host\n",
+            model="pi2", device_tree_model="Raspberry Pi 2 Model B Rev 1.1",
+        )
+        self.assertEqual(result.missing, [])
+        self.assertEqual(tuple(result.present), COMMON_REQUIRED_SETTINGS)
+
+    def test_architecture_matrix_cli(self):
+        inspector = REPOSITORY_ROOT / "scripts" / "config_txt_inspector.py"
+        cases = [
+            ("pi2", "armhf", "armv7l", True),
+            ("pi2", "arm64", "aarch64", False),
+            ("pi2", "armhf", "armv6l", False),
+            ("pi2", "amd64", "x86_64", False),
+        ]
+        for model in ("pi02", "pi3", "pi4", "pi5"):
+            cases.extend([(model, "arm64", "aarch64", True),
+                          (model, "armhf", "armv7l", False)])
+        for model, arch, kernel, accepted in cases:
+            with self.subTest(model=model, arch=arch, kernel=kernel):
+                result = subprocess.run(
+                    [sys.executable, str(inspector), "--check-architecture", model, arch, kernel],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode == 0, accepted, result.stderr)
+
     def test_unsupported_models_are_rejected_by_cli(self):
         inspector = REPOSITORY_ROOT / "scripts" / "config_txt_inspector.py"
         for model in (

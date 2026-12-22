@@ -12,6 +12,10 @@ class CalibrationError(RuntimeError):
     pass
 
 
+class CalibrationCancelled(RuntimeError):
+    pass
+
+
 class CameraAxisCalibration:
     def __init__(self, axis_vectors, reference, samples, steps, cal_arcsec_per_step=0.5, *, cpr=None, manual_counts=None, cal_counts=None):
         self.matrix = np.column_stack(axis_vectors).astype(float)  # px / 校正パルス、RA・DEC の順
@@ -50,7 +54,7 @@ class CameraAxisCalibration:
         return np.clip(rounded, -limit, limit).astype(int)
 
 
-def stable_center(camera, *, frames=10, settle=0.65, max_spread=5.0, with_radius=False):
+def stable_center(camera, *, frames=10, settle=0.65, max_spread=5.0, with_radius=False, checkpoint=None):
     """複数実フレームから中心を収集。検出不足・広がりすぎを拒否。"""
     time.sleep(settle)
     # 移動前のフレーム平均・中心座標履歴を破棄し、移動後の新しい観測だけ使う。
@@ -66,7 +70,11 @@ def stable_center(camera, *, frames=10, settle=0.65, max_spread=5.0, with_radius
     coords = []
     radii = []
     for _ in range(frames + max(0, getattr(getattr(camera, 'args', None), 'frame_average', 1) - 1)):
+        if checkpoint is not None:
+            checkpoint()
         camera.update()
+        if checkpoint is not None:
+            checkpoint()
         if camera.circle is not None and getattr(camera, 'gray', None) is not None:
             coords.append(camera.circle[:2])
             radii.append(float(camera.circle[2]))
@@ -127,7 +135,7 @@ def _axis_regression(points):
 
 
 def run_calibration(mount, camera, *, settle=0.2, report=print, drift_enabled=True,
-                    solar_radius_arcsec=960.0, progress=None):
+                    solar_radius_arcsec=960.0, progress=None, cancel_event=None):
     """追尾中の太陽像を使い、PHD2型の順序で校正する。
 
     RAドリフト測定 → RA正・逆 → DEC遊び取り → DECドリフト測定 → DEC正・逆。
@@ -154,11 +162,21 @@ def run_calibration(mount, camera, *, settle=0.2, report=print, drift_enabled=Tr
     cal_started = time.monotonic()
     cal_utc = datetime.now(timezone.utc)
 
+    def check_cancel():
+        if cancel_event is not None and cancel_event.is_set():
+            raise CalibrationCancelled('cancelled from encoder')
+
+    def wait_or_cancel(seconds):
+        if cancel_event is None:
+            time.sleep(seconds)
+        elif cancel_event.wait(seconds):
+            check_cancel()
+
     def measure():
         # 安定化の待ち時間を除いたフレーム取得区間の中点を観測時刻とする。
-        time.sleep(settle)
+        wait_or_cancel(settle)
         started = time.monotonic()
-        center, radius = stable_center(camera, settle=0, with_radius=True)
+        center, radius = stable_center(camera, settle=0, with_radius=True, checkpoint=check_cancel)
         return (started + time.monotonic()) / 2, center, radius
 
     def check_radius(radius):
@@ -173,7 +191,7 @@ def run_calibration(mount, camera, *, settle=0.2, report=print, drift_enabled=Tr
             report(f'CAL {axis} 自然ドリフト観測中（約30秒、補正パルスなし）')
             start = observations[0][0]
             while observations[-1][0] - start < 30.0:
-                time.sleep(2.0)
+                wait_or_cancel(2.0)
                 observation = measure()
                 check_radius(observation[2])
                 observations.append(observation)
@@ -191,8 +209,10 @@ def run_calibration(mount, camera, *, settle=0.2, report=print, drift_enabled=Tr
 
     def pulse(stage, axis, direction, index, origin):
         nonlocal attempted
+        check_cancel()
         attempted += 1
         response = mount.move_cal_pulse(axis, direction)
+        check_cancel()
         # 両軸の生の24bitカウンターを保存し、差分は折り返しを考慮する。
         # RA差分には通常追尾も含まれる。光学変位の判定は画像のみで行う。
         try:
@@ -377,6 +397,7 @@ def run_calibration(mount, camera, *, settle=0.2, report=print, drift_enabled=Tr
         result.axis_rates_arcsec_per_s = metrics['rates']
         result.axis_separation_deg = angle
         result.condition_number = condition
+        check_cancel()
         return result
     except BaseException:
         if attempted:

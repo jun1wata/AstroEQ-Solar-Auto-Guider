@@ -27,6 +27,8 @@ LUMA_CORE_WHEEL_URL="https://files.pythonhosted.org/packages/6e/d0/f4022b3f17dec
 LUMA_OLED_WHEEL_URL="https://files.pythonhosted.org/packages/12/e1/0be3c65fcd315cccf86d8f00633585c23426600f1c1350099cc03d881c01/luma_oled-3.16.0-py3-none-any.whl"
 
 SOURCE_FILES=(
+  asag_pe_shadow.py asag_ra_guard.py
+  asag_gps_rotary.py
   astroeq_camera_calibration_halfarcsec.py
   astroeq_guide_quality.py
   astroeq_guide_socket.py
@@ -165,8 +167,9 @@ CURRENT_STEP="checking Raspberry Pi model and operating system"
 MODEL=$(tr -d '\0' </proc/device-tree/model)
 PLATFORM_MODEL=$(python3 -B "$SCRIPT_DIR/scripts/config_txt_inspector.py" --identify-model "$MODEL") || \
   die "unsupported hardware: $MODEL"
-[[ $(dpkg --print-architecture) == arm64 ]] || die "Debian architecture must be arm64"
-[[ $(uname -m) == aarch64 || $(uname -m) == arm64 ]] || die "kernel architecture must be ARM64"
+ARCH_REPORT=$(python3 -B "$SCRIPT_DIR/scripts/config_txt_inspector.py" --check-architecture \
+  "$PLATFORM_MODEL" "$(dpkg --print-architecture)" "$(uname -m)") || die "unsupported OS architecture for $MODEL"
+log "$ARCH_REPORT"
 # shellcheck disable=SC1091
 source /etc/os-release
 [[ "${VERSION_CODENAME:-}" == trixie && "${VERSION_ID:-}" == 13* ]] || \
@@ -228,7 +231,7 @@ Group=$TARGET_GROUP
 WorkingDirectory=$RUNTIME_DIR
 Environment="HOME=$TARGET_HOME"
 Environment=PYTHONDONTWRITEBYTECODE=1
-ExecStart=$VENV/bin/python -u $RUNTIME_DIR/run_solar_goto_with_oled.py --ra-west-dir 0 --dec-south-dir 1 --enable-guide-after-cal --cal-drift off
+ExecStart=$VENV/bin/python -u $RUNTIME_DIR/run_solar_goto_with_oled.py --ra-west-dir 0 --dec-south-dir 1 --enable-guide-after-cal --cal-drift off --pec-mode active
 Restart=no
 UMask=0022
 
@@ -385,8 +388,8 @@ PY
   --directory "$INSTALL_SRC"
 
 case "$PLATFORM_MODEL" in
-  pi3)
-    CURRENT_STEP="checking the Pi 3 GPIO backend"
+  pi2|pi3)
+    CURRENT_STEP="checking the Pi 2/3 GPIO backend"
     (cd "$TEMP_DIR" && "$VENV/bin/python" -sB "$INSTALL_SCRIPTS/check_gpio.py" --require-bcm2835) || \
       die "GPIO Zero must select the BCM2835 header chip; check the Raspberry Pi OS packages and kernel"
     ;;

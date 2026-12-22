@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Launch the proven Solar GoTo owner, then start/restart camera UI during tracking only."""
 import argparse
+from pathlib import Path
+import json
 import os
 import queue
 import threading
@@ -50,6 +52,7 @@ def main():
     p.add_argument('--astroeq-port', default=None)
     p.add_argument('--allow-below-horizon', action='store_true',
                    help='夜間テストのみ。地平線下への実機GoToに注意')
+    p.add_argument('--pec-mode', choices=('off', 'shadow', 'active'), default='off')
     args = p.parse_args()
     if not .25 <= args.guide_fraction <= .95:
         p.error('guide fraction must be 0.25..0.95')
@@ -61,19 +64,23 @@ def main():
                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
         raise SystemExit('astroeq-sun.service is active: stop it before launching this integrated mode')
 
-    sun_cmd = [sys.executable, '-u', 'astroeq_sun_tracking_guided.py', '--execute',
+    source_dir = Path(__file__).resolve().parent
+    sun_cmd = [sys.executable, '-u', str(source_dir / 'astroeq_sun_tracking_guided.py'), '--execute',
                '--ra-west-dir', str(args.ra_west_dir), '--dec-south-dir', str(args.dec_south_dir),
-               '--guide-bridge', '--guide-fraction', str(args.guide_fraction)]
+               '--guide-bridge', '--confirm-gps', '--guide-fraction', str(args.guide_fraction)]
     if args.astroeq_port:
         sun_cmd += ['--astroeq-port', args.astroeq_port]
     if args.allow_below_horizon:
         sun_cmd.append('--allow-below-horizon')
-    ui_cmd = [sys.executable, '-u', 'oled_ui_camera_calibration_1arcsec_dev.py',
+    ui_cmd = [sys.executable, '-u', str(source_dir / 'oled_ui_camera_calibration_1arcsec_dev.py'),
               '--execute-mount', '--solar-goto-remote',
               '--arcsec-per-click', '20', '--cal-pulse-ms', str(args.cal_pulse_ms),
               '--cal-clicks', str(args.cal_clicks), '--guide-fraction', str(args.guide_fraction),
               '--cal-drift', args.cal_drift,
               '--ra-positive-dir', '0', '--dec-positive-dir', str(args.dec_south_dir)]
+    if args.pec_mode != 'off':
+        sun_cmd.append('--pec-read')
+        ui_cmd += ['--pec-mode', args.pec_mode]
     if args.enable_guide_after_cal:
         ui_cmd.append('--enable-guide-after-cal')
 
@@ -83,6 +90,8 @@ def main():
     lines = queue.Queue()
     last_message_state = 'TITLE'
     startup_mode = 'PLEASE_WAIT'
+    gps_info = None
+    mount_info = None
     # USBカメラ不在では既存のOLED/カメラUIが起動できない。
     # 追尾本体には触れず、下記の専用画面でUSBコネクター抜き差しを促す。
     camera_error = threading.Event()
@@ -94,6 +103,9 @@ def main():
         """元GoToプロセスのログを転送し、UI切替に必要な通知だけキューへ送る。"""
         try:
             for line in stream:
+                if line.startswith(('GPS_STARTUP_FIX=', 'STARTUP_MOUNT_INFO=')):
+                    lines.put(line)
+                    continue  # Display only; do not duplicate coordinates in the journal.
                 print(line, end='', flush=True)
                 if ('SW1押下: 太陽GoToを開始します' in line
                         or '太陽時追尾開始・LED2点灯' in line
@@ -136,7 +148,7 @@ def main():
                 print(f'起動画面OLED初期化失敗: {exc}', flush=True)
                 return
         try:
-            startup.show(mode)
+            startup.show(mode, gps_info, mount_info)
         except Exception as exc:
             print(f'起動画面OLED表示失敗: {exc}', flush=True)
             close_startup()
@@ -165,6 +177,10 @@ def main():
                 elif '太陽時追尾開始・LED2点灯' in message:
                     last_message_state = 'TRACKING'
                     show_startup('PLEASE_WAIT')
+                elif message.startswith('GPS_STARTUP_FIX='):
+                    gps_info = json.loads(message.partition('=')[2])
+                elif message.startswith('STARTUP_MOUNT_INFO='):
+                    mount_info = json.loads(message.partition('=')[2])
                 elif message.startswith('STARTUP_STATE='):
                     startup_mode = message.partition('=')[2].strip()
                     if last_message_state == 'PRE_SLEW' and (
@@ -219,7 +235,8 @@ def main():
                     show_startup('HOME')
             elif not tracking and (ui is None or ui.poll() is not None):
                 if last_message_state == 'TITLE':
-                    mode = 'TITLE' if time.monotonic() < title_until else startup_mode
+                    mode = ('TITLE' if startup_mode not in ('GPS_CONFIRM', 'MOUNT_CONFIRM') and time.monotonic() < title_until
+                            else startup_mode)
                     show_startup(mode)
                 elif last_message_state == 'HOME':
                     show_startup('HOME')

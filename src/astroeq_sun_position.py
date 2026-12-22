@@ -174,7 +174,18 @@ def gps_fix_from_report(report):
     return None
 
 
-def get_gps(*, timeout=None, report_status=None):
+def gps_altitude_msl(report):
+    """Use mean-sea-level altitude when provided; old gpsd uses alt."""
+    if report.get('mode') != 3:
+        return None
+    for field in ('altMSL', 'alt'):
+        value = report.get(field)
+        if type(value) in (int, float) and math.isfinite(value):
+            return float(value)
+    return None
+
+
+def get_gps(*, timeout=None, report_status=None, include_altitude=False):
     """gpsdから有効なUTC・緯度・経度を取得する。"""
     print("GPS測位データ待機中...", flush=True)
 
@@ -207,7 +218,7 @@ def get_gps(*, timeout=None, report_status=None):
             saw_tpv = True
             fix = gps_fix_from_report(report)
             if fix is not None:
-                return fix
+                return (*fix, gps_altitude_msl(report)) if include_altitude else fix
             if report_status is not None:
                 report_status('GPS_NO_FIX')
 
