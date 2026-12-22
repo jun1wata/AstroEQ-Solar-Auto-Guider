@@ -4,7 +4,7 @@
 
 **AstroEQ用スタンドアロン太陽オートガイダー**
 
-AstroEQ Solar Auto Guiderは、Raspberry Pi Zero 2 W、Raspberry Pi 2 Model B、Raspberry Pi 3 Model BおよびModel B Plus、Raspberry Pi 4 Model B、Raspberry Pi 5 Model B向けのPC不要の太陽GoTo・オートガイドコントローラーです。AstroEQまたは対応するSky-Watcher赤道儀モーターコントローラー（赤道儀モード）へEQダイレクト等のUSB接続を行います。GPSから位置とUTCを取得、USBカメラで太陽中心を検出し、ガイドパルスでRA・DECを制御します。
+AstroEQ Solar Auto Guiderは、Raspberry Pi シングルボードコンピュータを利用したPC不要の太陽GoTo・オートガイドコントローラーです。AstroEQモーターコントローラーまたは、Sky-Watcher赤道儀モーターコントローラーへUSB接続を行います。GPSから位置とUTCを取得、USBカメラで太陽中心を検出し、ガイドパルスでRA・DECを制御します。
 
 システムの一例を以下の画像で示します。
 
@@ -18,7 +18,7 @@ AstroEQ Solar Auto Guiderは、Raspberry Pi Zero 2 W、Raspberry Pi 2 Model B、
 
 - AstroEQとSky-Watcherの機種自動判定、FTDI EQダイレクト、GoTo処理の切替。CPRは接続機材から取得。AZ-GTi（赤道儀モード）で太陽GoTo・オートガイドを実機確認済み。他機種は実機未検証です。
 - 起動時にGPS・赤道儀情報を確認、ロータリーエンコーダー押下でキャリブレーション中断。HOME復帰後はPRESS GOTO TO STARTへ戻ります。
-- インストールしたサービスはAstroEQの予測PE補正を有効にします。3周期で学習、RAの15秒角・8秒角制御、RA WARN表示後も補正継続。Sky-Watcherは通常オートガイドに対応しますが、現行版の予測PECは未対応です。[PEC詳細と将来の機種対応仕様](docs/PEC-TRIAL-JA.md)。
+- ガイド制御を改善し、AstroEQでは予測PE補正行います。3周期で学習、RAの15秒角・8秒角制御、RA WARN表示後も補正継続。Sky-Watcherは通常オートガイドに対応しますが、現行版の予測PECは未対応です。[PEC詳細と将来の機種対応仕様](docs/PEC-TRIAL-JA.md)。
 - ガイドCSVは最新セッションのみ保存します。次回のガイド前に必要なログをコピーしてください。
 
 ## 簡単インストール
