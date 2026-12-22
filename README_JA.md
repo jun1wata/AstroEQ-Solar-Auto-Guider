@@ -629,6 +629,27 @@ Ready LED（緑）が点灯したときのOLED表示は`PRESS GOTO` / `TO START`
 
 追尾も終了する場合は、復帰経路が安全であることを確認して、追尾中に専用のHOMEスイッチを押します。ガイド側を終了し、両軸の停止を確認できた場合にGoTo直前の記録位置へ復帰します。復帰時のOLEDは`GOTO` / `HOME` / `POSITION`です。復帰後は待機条件を再確認し、条件が揃うと`PRESS GOTO` / `TO START`へ戻ります。
 
+### 9.7 Sky-Watcher 赤道儀対応
+
+Sky-Watcherモーターコントロールプロトコルに対応し、EQダイレクトケーブルを介してRaspberry Piから赤道儀を直接制御します。接続時に機種名、ファームウェアバージョン、RA・DEC軸の1回転当たりのステップ数を取得します。
+
+機種判定が可能で、太陽GoTo・オートガイドの対応対象となるSky-Watcher赤道儀は以下のとおりです。
+
+- AZ-GTi（赤道儀モード）
+- EQ3 GOTO / GOTO-W
+- EQ5 GOTO / GOTO-W
+- AZ-EQ5 GT
+- Star Adventurer GTi
+- EQ6 Pro SynScan / NEQ6 Pro SynScan
+- EQ6-R Pro
+- AZ-EQ6 Pro
+- CQ350 Pro
+
+AZ-GTiについては、太陽GoToおよびオートガイドの実機動作を確認済みです。その他の機種は通信仕様に基づく対応候補であり、実機動作は未確認です。
+
+Sky-Watcher赤道儀の予測PE補正（PEC）は今後の対応予定です。現行版では通常のオートガイド補正を行います。
+
+
 ## 10. 太陽導入の計算方法
 
 ### 10.1 太陽位置の計算
