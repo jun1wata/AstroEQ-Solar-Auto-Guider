@@ -23,7 +23,7 @@ AstroEQ Solar Auto Guiderは、Raspberry Pi Zero 2 W、Raspberry Pi 2 Model B、
 
 ## 簡単インストール
 
-インストーラーは **Raspberry Pi Zero 2 W**、**Raspberry Pi 2 Model B**、**Raspberry Pi 3 Model B**、**Raspberry Pi 3 Model B Plus**、**Raspberry Pi 4 Model B**、**Raspberry Pi 5 Model B** に対応します。Pi 3 Model B Plusはソフトウェア対応済みで自動テストに合格しています。実機は未検証です。各機種の検証結果は第6.1節を参照してください。OS要件はDebian 13（Trixie）。Pi 2は **Raspberry Pi OS (32-bit)**（armhf、armv7l）、その他の対応機種は **Raspberry Pi OS (64-bit)**（arm64、aarch64）です。Pi 2 Rev 1.1ではアプリ実機動作確認済みですが、改修後インストーラーによる新規導入は未検証です。
+インストーラーは **Raspberry Pi Zero 2 W**、**Raspberry Pi 2 Model B**、**Raspberry Pi 3 Model B**、**Raspberry Pi 3 Model B Plus**、**Raspberry Pi 4 Model B**、**Raspberry Pi 5 Model B** に対応します。Pi 3 Model B Plusはソフトウェア対応済みで自動テストに合格しています。実機は未検証です。各機種の検証結果は第6.1節を参照してください。OS要件はDebian 13（Trixie）。Pi 2は **Raspberry Pi OS (32-bit)**（armhf、armv7l）、その他の対応機種は **Raspberry Pi OS (64-bit)**（arm64、aarch64）です。Pi 2 Rev 1.1ではアプリ実機動作確認済みです。2026年12月22日に32ビットOSの既存環境で改修後インストーラーによる更新を実機検証し、失敗0件・警告0件でした。OSからの新規インストールは未検証です。
 
 1. Raspberry Pi Imagerで、使用する基板に対応するデバイスを選択します。Pi 2は **Raspberry Pi 2** を、Pi 3 Model BとModel B Plusは、いずれも **Raspberry Pi 3** を選択します。
 2. Debian 13（Trixie）ベースのRaspberry Pi Desktop搭載OSを選択します。Pi 2は **Raspberry Pi OS (32-bit)**、その他の対応機種は **Raspberry Pi OS (64-bit)** を選んでください。
@@ -267,7 +267,7 @@ HOME位置はAstroEQの**モーターカウンターから記録した基準位�
 | 対応機種 | 検証状況 |
 |---|---|
 | Raspberry Pi Zero 2 W | 実機検証済み |
-| Raspberry Pi 2 Model B | Rev 1.1 / armhfでアプリ実機動作確認済み。改修後インストーラー実機検証は未完了。 |
+| Raspberry Pi 2 Model B | Rev 1.1 / armhfでアプリ実機動作と改修後インストーラーによる更新を確認済み（失敗0件・警告0件）。 |
 | Raspberry Pi 3 Model B | Rev 1.2で実機検証済み |
 | Raspberry Pi 3 Model B Plus | ソフトウェア対応済み・自動テスト合格。実機未検証。 |
 | Raspberry Pi 4 Model B | Rev 1.5で実機検証済み |
