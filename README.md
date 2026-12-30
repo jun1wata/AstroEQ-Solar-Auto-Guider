@@ -446,7 +446,17 @@ cd AstroEQ-Solar-Auto-Guider
 sudo bash install.sh
 ```
 
-The installer checks the hardware, OS, apt repositories, disk space, existing services, and model-specific boot configuration before making changes. It installs the Debian packages listed in Section 6.3 and uses an isolated Python environment for the tested `luma.core 2.4.2` and `luma.oled 3.16.0` versions. It does not use `--break-system-packages`, start the service, open the AstroEQ serial port, or send motor commands. It backs up `/boot/firmware/config.txt`, adds only missing non-conflicting settings, installs the 16 stable source files under `/opt/astroeq-solar-auto-guider/src`, and enables the service for the next boot.
+The installer checks the hardware, OS, apt repositories, disk space, existing services, and model-specific boot configuration before making changes. It installs the Debian packages listed in Section 6.3 and uses an isolated Python environment for the tested `luma.core 2.4.2` and `luma.oled 3.16.0` versions. It does not use `--break-system-packages`, start the service, open the AstroEQ serial port, or send motor commands. It backs up `/boot/firmware/config.txt`, adds only missing non-conflicting settings, installs the 19 stable source files under `/opt/astroeq-solar-auto-guider/src`, and enables the service for the next boot. The installer runs the AZ-GTi firmware identification and direction regression tests using simulated serial replies before replacing the application source; it does not connect to the mount.
+
+For an existing installation, return the mount to HOME and confirm it is stopped before stopping the service. In the existing repository, run:
+
+```bash
+sudo systemctl stop astroeq-solar-auto-guider.service
+git pull --ff-only
+sudo bash install.sh
+```
+
+If a custom systemd override (for example, a previous experimental release) changes the launch command, the installer stops before making changes. Review and back up that override, restore the standard launch configuration, and run `sudo systemctl daemon-reload` before retrying. Do not remove unrelated settings.
 
 At the final prompt, reboot when you are ready. In a non-interactive installation, reboot occurs only when explicitly requested.
 
@@ -646,6 +656,12 @@ The following Sky-Watcher equatorial mounts can be identified by their model and
 - CQ350 Pro
 
 Solar GoTo and autoguiding have been verified on the AZ-GTi using actual hardware. The other models are compatibility candidates based on the communication protocol and have not been hardware-tested.
+
+#### AZ-GTi firmware identification (2026-12-30)
+
+In equatorial use, the standard firmware and the Right Arm AZ/EQ Dual Mode firmware require different DEC direction mappings. ASAG reads the AZ/EQ capability bit (0x08) using the read-only Extended Inquire Status EX command on both axes (`:q1010000` and `:q2010000`). It selects the DEC mapping automatically; RA is unchanged. The firmware version alone is not sufficient to distinguish the two variants. If either response is unavailable, invalid or inconsistent, motion is blocked. This is a firmware capability check, not detection of the current SynScan operating mode: the mount must still be physically configured for equatorial operation and placed at HOME.
+
+The V3.40 Right Arm AZ/EQ Dual Mode firmware was verified on Raspberry Pi 3 and Pi 4 on 2026-12-30. The previous V3.36 standard firmware was used successfully with the earlier ASAG release. Standard V3.26/V3.40 and both V3.54 variants (including the newer MC029 board) are covered by simulated protocol tests, not new hardware verification. The standard firmware must respond to the capability inquiry for motion to be permitted. Other mount mappings are unchanged.
 
 Predictive periodic error correction (PEC) for Sky-Watcher mounts is planned for a future release. The current version performs conventional autoguiding corrections.
 

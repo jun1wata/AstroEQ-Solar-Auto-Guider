@@ -100,6 +100,7 @@ class MountInfo:
 
     firmware_dec: str
     kind: str
+    azgti_dual_mode: bool | None = None
 
     @property
     def motion_supported(self):
@@ -114,7 +115,13 @@ class MountInfo:
         """Keep AstroEQ and Sky-Watcher mappings separate."""
         values = vars(args).copy()
         if self.kind == "skywatcher":
-            values.update(ra_west_dir=0, dec_south_dir=0)
+            if self.firmware.endswith("A5"):
+                if self.azgti_dual_mode is None:
+                    raise MountReadOnly("AZ-GTi: AZ/EQ capability not confirmed")
+                # AZ-GTi Right Arm Dual Mode flips the physical DEC mapping.
+                values.update(ra_west_dir=0, dec_south_dir=int(self.azgti_dual_mode))
+            else:
+                values.update(ra_west_dir=0, dec_south_dir=0)
         return argparse.Namespace(**values)
 
 
@@ -150,6 +157,21 @@ def find_astroeq_port(override=None):
     return p.device
 
 
+def read_azgti_dual_mode(ser):
+    """Read the AZ/EQ support bit on both axes, without changing motor settings."""
+    # Extended Inquire, Status EX (ID 0x000001, transmitted little endian).
+    ra = read24(ser, "q1010000")
+    dec = read24(ser, "q2010000")
+    if 0xFFFFFF in (ra, dec):
+        raise MountReadOnly("AZ-GTi: invalid AZ/EQ capability response")
+    ra_dual, dec_dual = bool(ra & 0x08), bool(dec & 0x08)
+    if ra_dual != dec_dual:
+        raise MountReadOnly("AZ-GTi: RA/DEC AZ/EQ capability mismatch")
+    label = "AZ/EQ RIGHT ARM" if ra_dual else "STANDARD"
+    print(f"AZ-GTi firmware mode: {label} (q1={hex24(ra)}, q2={hex24(dec)})", flush=True)
+    return ra_dual
+
+
 def read_mount_info(ser):
     """Probe both axes before any movement; parameters come only from the mount."""
     fw_ra, fw_dec = send(ser, "e1").upper(), send(ser, "e2").upper()
@@ -163,7 +185,10 @@ def read_mount_info(ser):
     print(f"Mount: {label} (e1={fw_ra}, e2={fw_dec})", flush=True)
     print(f"RA CPR={cpr[0]} DEC CPR={cpr[1]} "
           f"RA timer={timer_hz[0]} DEC timer={timer_hz[1]}", flush=True)
-    result = MountInfo(fw_ra, label, cpr, timer_hz, fw_dec, kind)
+    azgti_dual_mode = None
+    if kind == "skywatcher" and fw_ra.endswith("A5"):
+        azgti_dual_mode = read_azgti_dual_mode(ser)
+    result = MountInfo(fw_ra, label, cpr, timer_hz, fw_dec, kind, azgti_dual_mode)
     if result.needs_extra_read_checks:
         for axis in (1, 2):
             send(ser, f"f{axis}")       # Verify a three-digit status response.
@@ -226,6 +251,9 @@ def hex24(value):
 READ_FORMATS = {f'{prefix}{axis}': re.compile(r'[0-9A-Fa-f]{3}' if prefix == 'f' else r'[0-9A-Fa-f]{6}')
                 for prefix in 'fjeabs'
                 for axis in (1, 2)}
+# Only defined, read-only Extended Inquire Status EX commands may be retried.
+READ_FORMATS.update({f'q{axis}010000': re.compile(r'[0-9A-Fa-f]{6}')
+                     for axis in (1, 2)})
 
 
 def _send_once(ser, cmd):

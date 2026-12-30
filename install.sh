@@ -125,6 +125,7 @@ done
 [[ -f "$SCRIPT_DIR/scripts/check_gpio.py" ]] || die "missing scripts/check_gpio.py"
 [[ -f "$SCRIPT_DIR/scripts/python_source_validator.py" ]] || die "missing scripts/python_source_validator.py"
 [[ -f "$SCRIPT_DIR/scripts/wheel_validator.py" ]] || die "missing scripts/wheel_validator.py"
+[[ -f "$SCRIPT_DIR/tests/test_azgti_auto_mode.py" ]] || die "missing tests/test_azgti_auto_mode.py"
 
 CURRENT_STEP="detecting the service account"
 if [[ -n "$TARGET_USER_OVERRIDE" ]]; then
@@ -203,6 +204,16 @@ if [[ -e "$UNIT_FILE" ]] && ! grep -Fqx "$UNIT_MARKER" "$UNIT_FILE"; then
 fi
 if systemctl is-active --quiet astroeq-sun.service; then
   die "legacy astroeq-sun.service is active; stop it safely before installing"
+fi
+
+if [[ -f "$UNIT_FILE" ]]; then
+  DROP_INS=$(systemctl show "$SERVICE_NAME" -p DropInPaths --value)
+  if [[ -n "$DROP_INS" ]]; then
+    EFFECTIVE_EXEC=$(systemctl show "$SERVICE_NAME" -p ExecStart --value)
+    EXPECTED_ARGV="$VENV/bin/python -u $RUNTIME_DIR/run_solar_goto_with_oled.py --ra-west-dir 0 --dec-south-dir 1 --enable-guide-after-cal --cal-drift off --pec-mode active"
+    [[ "$EFFECTIVE_EXEC" == *"argv[]=$EXPECTED_ARGV ;"* ]] || \
+      die "custom systemd launch override detected; back up and review: $DROP_INS; restore the standard launch command before installing"
+  fi
 fi
 
 SERVICE_ACTIVE=0
@@ -333,6 +344,11 @@ if [[ "$LUMA_VERSIONS" != "$LUMA_CORE_VERSION $LUMA_OLED_VERSION" ]]; then
   [[ -n "$CORE_WHEEL" && -n "$OLED_WHEEL" ]] || die "validated luma wheels are incomplete"
   "$VENV/bin/python" -m pip install --no-index --no-deps "$CORE_WHEEL" "$OLED_WHEEL"
 fi
+
+CURRENT_STEP="testing AZ-GTi firmware identification without hardware"
+PYTHONPATH="$SCRIPT_DIR/src" "$VENV/bin/python" -B -m unittest discover \
+  -s "$SCRIPT_DIR/tests" -p test_azgti_auto_mode.py -v
+log "AZ-GTi firmware identification and direction tests passed (simulated serial replies)"
 
 CURRENT_STEP="installing the stable source files"
 if (( SERVICE_ACTIVE == 0 )); then

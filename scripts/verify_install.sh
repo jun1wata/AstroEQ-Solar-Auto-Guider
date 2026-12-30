@@ -190,10 +190,12 @@ if [[ -f "$UNIT_FILE" ]]; then
   else
     fail "systemd service account mismatch"
   fi
-  if grep -Fq -- '--ra-west-dir 0 --dec-south-dir 1 --enable-guide-after-cal --cal-drift off' "$UNIT_FILE"; then
+  EXPECTED_ARGV="$VENV/bin/python -u $RUNTIME_DIR/run_solar_goto_with_oled.py --ra-west-dir 0 --dec-south-dir 1 --enable-guide-after-cal --cal-drift off --pec-mode active"
+  EFFECTIVE_EXEC=$(systemctl show "$SERVICE_NAME" -p ExecStart --value 2>/dev/null || true)
+  if [[ "$EFFECTIVE_EXEC" == *"argv[]=$EXPECTED_ARGV ;"* ]]; then
     pass "systemd launch arguments match the published configuration"
   else
-    fail "systemd launch arguments mismatch"
+    fail "effective systemd launch arguments mismatch (check service overrides)"
   fi
   if systemd-analyze verify "$UNIT_FILE" >/dev/null 2>&1; then
     pass "systemd unit syntax"
