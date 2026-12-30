@@ -14,6 +14,12 @@ Across the top, from left to right: a USB GPS receiver, a USB camera attached to
 
 This is an independent, unofficial project. It is not affiliated with, endorsed by, or supported by AstroEQ, PHD2/OpenPHDGuiding, or Sky-Watcher.
 
+### Update (December 30, 2026)
+
+- Added automatic detection of standard and Right Arm AZ/EQ Dual Mode AZ-GTi firmware and automatic configuration of the DEC axis control direction for equatorial operation. Both older and newer firmware variants are supported. Motion is blocked if the firmware capability cannot be confirmed.
+- Verified V3.40 Right Arm AZ/EQ Dual Mode on actual Raspberry Pi 3 and Pi 4 hardware. See Section 9.7 for the verification status of other firmware versions.
+- Updated the installer to include automated firmware identification and axis-direction tests. Verified an upgrade installation on an existing Raspberry Pi 3 SD card and hardware operation after reboot.
+
 ### Update (December 22, 2026)
 
 - Automatic detection of AstroEQ and Sky-Watcher mounts, with support for FTDI USB EQ Direct cables. Solar GoTo and autoguiding have been verified on the AZ-GTi in equatorial mode. Other Sky-Watcher models have not been hardware-tested.
